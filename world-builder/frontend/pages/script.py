@@ -202,10 +202,11 @@ def render_checks(lint: List[Dict], problems: List[Dict], text: str, column) -> 
     """One button that opens the syntax problems (in the editor's text) and the references the world lacks (saved)."""
     count = len(lint) + len(problems)
     if not count:
-        column.caption(":material/check: No problems")
+        column.caption(":material/check: Syntax OK", help="No syntax problems, and every name is in this world. "
+                       "The checklist is separate: see **To add** in Write and each shot in Breakdown.")
         return
     lines = text.split("\n")
-    with column.popover(f"{plural(count, 'problem')}", icon=":material/warning:", width='stretch'):
+    with column.popover(f"{plural(count, 'syntax problem')}", icon=":material/warning:", width='stretch'):
         if lint:
             st.markdown("**Syntax**")
             for item in lint:
@@ -241,8 +242,8 @@ def render_bar(world: str, episode: str, view: Dict, text: str, preview: Dict) -
             st.rerun()
 
 
-def render_write(world: str, episode: str, view: Dict) -> None:
-    """The editor, with the cheat sheet in a narrower column beside it."""
+def render_write(world: str, episode: str, view: Dict, checklist: List[str]) -> None:
+    """The editor, with what the checklist says to add and the cheat sheet in a narrower column beside it."""
     drafts = st.session_state.drafts
     key = f"editor_{world}_{episode}_{st.session_state.script_revision}"
 
@@ -258,7 +259,11 @@ def render_write(world: str, episode: str, view: Dict) -> None:
         st.caption("The changes above and the other views update when you click outside the editor "
                    "(or press Ctrl+Enter).")
     with cheat_col:
-        render_cheat_sheet()
+        todo_tab, cheat_tab = st.tabs(["To add", "Cheat sheet"])
+        with todo_tab:
+            render_todo(view, st.session_state[key], checklist)
+        with cheat_tab:
+            render_cheat_sheet()
 
 
 def render_preview(elements: List[Dict], unsaved: bool) -> None:
@@ -300,8 +305,61 @@ def step_scene(key: str, numbers: List[int], step: int) -> None:
     st.session_state[key] = numbers[max(0, min(index, len(numbers) - 1))]
 
 
+def needs_characters(item: str) -> bool:
+    """Emotion is only checked on a shot with a character or dialogue (as the text model does)."""
+    return item == "Emotion or delivery"
+
+
+def short(item: str) -> str:
+    """``Framing (how wide or close)`` -> ``Framing``."""
+    return item.split(" (")[0]
+
+
+def render_checklist(shot: Dict, checklist: List[str]) -> None:
+    """Every checklist item with a tick (mentioned), a cross (not mentioned) or a dash (does not apply)."""
+    if shot['missing'] is None:
+        st.caption(":material/checklist: Not checked yet. Save or reprocess to check it.")
+        return
+    applies = bool(shot['characters'] or shot['dialogue'])
+    lines = []
+    for item in checklist:
+        if needs_characters(item) and not applies:
+            lines.append(f":gray[:material/remove: {short(item)}]")
+        elif item in shot['missing']:
+            lines.append(f":red[:material/close:] {short(item)}")
+        else:
+            lines.append(f":green[:material/check:] :gray[{short(item)}]")
+    half = (len(lines) + 1) // 2
+    left, right = st.columns(2, gap='small')
+    left.markdown("  \n".join(lines[:half]))
+    right.markdown("  \n".join(lines[half:]))
+
+
+def render_todo(view: Dict, text: str, checklist: List[str]) -> None:
+    """What the checklist says each shot does not mention yet, shot by shot, as of the last save."""
+    shots = [(scene, shot) for scene in view['scenes'] for shot in scene['shots']]
+    if not any(shot['missing'] is not None for _, shot in shots):
+        st.caption("Save to check each shot against the checklist. What it does not mention shows up here.")
+        return
+    todo = [(scene, shot) for scene, shot in shots if shot['missing']]
+    if not todo:
+        st.caption(":material/check: Every checked shot mentions everything on the checklist.")
+        return
+    flat = " ".join(text.split())
+    counts = {item: sum(item in shot['missing'] for _, shot in todo) for item in checklist}
+    common = sorted((item for item in checklist if counts[item]), key=lambda item: -counts[item])[:3]
+    st.caption(f"{plural(sum(counts.values()), 'thing')} to add in {plural(len(todo), 'shot')}, as of the last save. "
+               "Most often missing: " + ", ".join(f"{short(item).lower()} ({counts[item]})" for item in common) + ".")
+    with st.container(height=EDITOR_HEIGHT - 150, border=False):
+        for scene, shot in todo:
+            edited = "" if " ".join(shot['action'].split()) in flat else "  \n:gray[_Edited since; checked again when you save._]"
+            st.markdown(f"**{scene['number']}.{shot['number']}** :gray[{md(excerpt(shot['action'], 60))}]  \n"
+                        + " ".join(f":red-badge[{short(item)}]" for item in checklist if item in shot['missing'])
+                        + edited)
+
+
 def render_shot(world: str, episode: str, scene: Dict, shot: Dict, names: Dict, durations: List[int],
-                prefix: str) -> None:
+                checklist: List[str], prefix: str) -> None:
     """One shot: its action and dialogue on the left, what was recognized in it on the right."""
     with st.container(border=True):
         text_col, tags_col = st.columns([3, 2], gap='medium')
@@ -319,22 +377,17 @@ def render_shot(world: str, episode: str, scene: Dict, shot: Dict, names: Dict, 
                 key = f"{prefix}_{shot['id']}_{field}"
                 tag_picker(field.capitalize(), names[field], shot[field], key,
                            (save_tags, (world, episode, f"shots/{shot['id']}", field, key)))
-            length_col, check_col = st.columns([1, 2], vertical_alignment='bottom')
             key = f"{prefix}_{shot['id']}_duration"
-            length_col.selectbox(
+            st.selectbox(
                 "Length", durations, index=durations.index(shot['duration']), format_func=lambda s: f"{s} s",
                 key=key, help="The clip's length on the Video page.",
                 on_change=save_tags, args=(world, episode, f"shots/{shot['id']}", 'duration', key),
             )
-            if shot['missing']:
-                check_col.caption(":material/checklist: Not mentioned: " + ", ".join(shot['missing']).lower() + ".")
-            elif shot['missing'] is None:
-                check_col.caption(":material/checklist: Not checked yet.")
-            else:
-                check_col.caption(":material/check: Checklist complete.")
+            render_checklist(shot, checklist)
 
 
-def render_breakdown(world: str, episode: str, view: Dict, durations: List[int], unsaved: bool) -> None:
+def render_breakdown(world: str, episode: str, view: Dict, durations: List[int], checklist: List[str],
+                     unsaved: bool) -> None:
     """One scene at a time: its locations, everyone and everything in it, then each shot with its tags."""
     if unsaved:
         st.info("The breakdown shows the saved script. Save to see your edits here.", icon=":material/info:")
@@ -376,7 +429,7 @@ def render_breakdown(world: str, episode: str, view: Dict, durations: List[int],
     objs_col.markdown(f"**Objects in this scene**  \n{chips(in_scene['objects'])}")
     st.caption("Tags are filled in by the text model when you save. Change them here; your choice then stays.")
     for shot in scene['shots']:
-        render_shot(world, episode, scene, shot, names, durations, prefix)
+        render_shot(world, episode, scene, shot, names, durations, checklist, prefix)
     if not scene['shots']:
         st.caption("No shots in this scene yet: a shot is a paragraph of action under the heading.")
 
@@ -420,9 +473,10 @@ def main() -> None:
     if current == "Preview":
         render_preview(preview['elements'], text != view['text'])
     elif current == "Breakdown":
-        render_breakdown(world, episode, view, options['video']['durations'], text != view['text'])
+        render_breakdown(world, episode, view, options['video']['durations'], options['checklist'],
+                         text != view['text'])
     else:
-        render_write(world, episode, view)
+        render_write(world, episode, view, options['checklist'])
 
 
 main()
