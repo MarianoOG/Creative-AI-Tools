@@ -46,7 +46,7 @@ reference images it was made with.
 - `story.py`: episodes: their `script.fountain` and `episode.json`, versions, and converting older episodes.
 - `fountain.py`: reading Fountain screenplays, the app's hidden notes, the linter and the preview. No I/O.
 - `sync.py`: carrying scene and shot ids from the saved script to an edited one, and the change summary. No I/O.
-- `tagging.py`: tags and the checklist from the text model (Claude Haiku on Runware by default).
+- `tagging.py`: tags and the checklist from TypeSafe's Jev model, as small yes/no questions.
 - `video.py`: shot videos (Runware MiniMax H3 Fast) and their prompt.
 
 The HTTP API is in `app/routers/`. The one key (`RUNWARE_API_KEY`) goes in
@@ -163,11 +163,16 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
   recognition is a new one. The previous file goes to `.versions/`.
   `POST .../preview` says what a save would change, without saving.
 - **Tags and checklist**: on save, new and changed shots (and scenes) go to the
-  text model (`TEXT_MODEL`, default `anthropic:claude@haiku-5.5`, through
-  Runware's OpenAI-compatible endpoint). It tags each shot's characters and
-  objects and each scene's locations, using only names the world has, and says
-  which checklist items (framing, camera angle, camera movement, who or what is
-  in frame, what happens) a shot does not mention. It never suggests values.
+  TypeSafe's Jev model (System One API, `JEV_API_KEY`, pinned to `jev-1.14.0`;
+  `JEV_MODEL` changes it). Each shot is one request with its text as the state
+  and only yes/no and pick-one questions, all sent at the same time: one yes/no
+  per character and object of the world (is it seen?), a pick-one for the
+  variation when an asset has several, and one yes/no per checklist item
+  (framing, camera angle, camera movement, who or what is in frame, what
+  happens, emotion or delivery, sound, the cut to the next shot). Emotion is
+  only checked on a shot with a character or dialogue. Each scene that needs
+  locations is one more request, one yes/no per location. A yes is a
+  probability of 0.5 or more. It never suggests values.
   Tags set by hand (`PATCH .../shots/{shot}`, `PATCH .../scenes/{scene}`) are
   not changed by the model again. If the call fails, the save goes through
   without them.

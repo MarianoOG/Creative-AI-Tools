@@ -1,131 +1,145 @@
-"""Tags and checklist with a cheap, fast language model (Claude Haiku on Runware by default).
+"""Tags and checklist with TypeSafe's Jev model (System One API): small yes/no questions, answered in parallel.
 
-One call reads the scenes and shots that changed and returns, for each:
+For the scenes and shots that changed:
 
 - **tags**: the world's locations in each scene, and its characters and objects
-  in each shot, by asset name (``mara`` or ``mara:older``). Only names the world has are kept.
+  in each shot, by asset name (``mara`` or ``mara:older``). One yes/no question
+  per asset, so a shot can have any number of them; a pick-one question chooses
+  the variation when the text asks for one.
 - **checklist**: which of :data:`CHECKLIST` each shot's text does not mention.
   It only says what is missing, never what it should be: the writer decides.
 
-The model is ``TEXT_MODEL`` (env), called through Runware's OpenAI-compatible
-endpoint with the Runware key. Nothing here writes files.
+One request per shot (its text in ``state``, all its questions together) and one
+per scene that needs locations, sent at the same time. The model is
+``TEXT_MODEL`` (pinned, so the yes/no cut-off keeps meaning the same thing),
+with the ``JEV_API_KEY`` key. Nothing here writes files.
 """
 
 from __future__ import annotations
 
-import json
 import os
-import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List
 
-from app.assets.generation import RUNWARE_URL, _api_key
+TYPESAFE_URL = "https://api.typesafe.ai/v1/systemone"
 
-TEXT_MODEL = os.environ.get("TEXT_MODEL", "anthropic:claude@haiku-5.5")
+#: Pinned rather than ``jev-latest``: a new model can move where "yes" starts.
+TEXT_MODEL = os.environ.get("JEV_MODEL", "jev-1.14.0")
 
-#: What every shot is checked for. The model only says which are not mentioned.
-CHECKLIST = [
-    "Framing (how wide or close)",
-    "Camera angle",
-    "Camera movement",
-    "Who or what is in frame",
-    "What happens",
-]
+#: A yes/no answer at or above this counts as yes.
+YES = 0.5
 
-_SYSTEM = (
-    "You annotate a screenplay for a storyboard tool. You never rewrite or judge the writing, and you never "
-    "suggest how a shot should be: the writer decides. Answer with one JSON object only, no prose."
-)
+#: What every shot is checked for, and the yes/no question asked for each.
+#: The model only says which are not mentioned.
+CHECKS = {
+    "Framing (how wide or close)": "Does the text say how wide or close the shot is (for example wide, medium or close-up)?",
+    "Camera angle": "Does the text say the camera angle (for example eye level, low angle, high angle, overhead)?",
+    "Camera movement": "Does the text say whether or how the camera moves (for example static, pan, tracking, push in)?",
+    "Who or what is in frame": "Does the text say who or what is seen in the shot?",
+    "What happens": "Does the text say what happens or what changes during the shot?",
+    "Emotion or delivery": "Does the text say how the characters feel, or how they act or deliver their lines?",
+    "Sound (ambience or effects)": "Does the text describe any sound in the shot, such as ambience, effects or music?",
+    "Cut to the next shot": "Does the text say how the shot ends or how it cuts or transitions to the next one?",
+}
+CHECKLIST = list(CHECKS)
+
+#: Only asked about a shot with a character in it or a line of dialogue.
+_NEEDS_CHARACTERS = {"Emotion or delivery"}
+
+#: The choice that means "no particular variation" (not a valid asset name, so it cannot clash).
+_ANY = "-"
 
 
-def _assets_block(world: Dict) -> str:
-    lines = []
-    for folder in ("characters", "locations", "objects"):
-        lines.append(f"{folder.upper()}:")
-        for asset in world.get(folder, []):
+def _post(request: Dict) -> Dict[str, Any]:
+    """One System One call. Returns ``answers``; raises if the call fails."""
+    import httpx
+
+    key = os.environ.get("JEV_API_KEY")
+    if not key:
+        raise RuntimeError("JEV_API_KEY is not set (see backend/.env)")
+    response = httpx.post(TYPESAFE_URL, json={"model": TEXT_MODEL, **request},
+                          headers={"Authorization": f"Bearer {key}"}, timeout=60)
+    if response.status_code != 200:
+        raise RuntimeError(f"Jev answered {response.status_code}: {response.text[:200]}")
+    return response.json()["answers"]
+
+
+def _asset(asset: Dict) -> Dict[str, str]:
+    return {"name": asset["name"], "description": asset.get("description", "").strip()[:300]}
+
+
+def _shot_request(world: Dict, scene: Dict, shot: Dict) -> Dict:
+    questions: Dict[str, Dict] = {}
+    for i, item in enumerate(CHECKLIST):
+        questions[f"check_{i}"] = {"type": "noul", "instructions": CHECKS[item]}
+    for folder, kind in (("characters", "character"), ("objects", "object")):
+        for i, asset in enumerate(world.get(folder, [])):
+            questions[f"{folder}_{i}"] = {
+                "type": "noul",
+                "instructions": {"question": f"Is this {kind} seen in the shot?", kind: _asset(asset)},
+            }
             variations = [v["name"] for v in asset.get("variations", [])]
-            extra = f" (variations: {', '.join(variations)})" if len(variations) > 1 else ""
-            lines.append(f"- {asset['name']}: {asset.get('description', '').strip()[:300]}{extra}")
-        if not world.get(folder):
-            lines.append("- (none)")
-    return "\n".join(lines)
+            if len(variations) > 1:
+                criteria = {_ANY: "The text does not ask for a particular version"}
+                criteria.update({v: f"The text clearly asks for the {v} version" for v in variations})
+                questions[f"{folder}_{i}_variation"] = {
+                    "type": "choice",
+                    "instructions": f"Which version of {asset['name']} does the shot ask for?",
+                    "criteria": criteria,
+                }
+    state = {"scene": scene["heading"], "scene_summary": scene["summary"] or None,
+             "shot": shot["action"], "dialogue": shot["dialogue"] or None}
+    return {"state": state, "questions": questions}
 
 
-def build_prompt(world: Dict, scenes: List[Dict]) -> str:
-    """``scenes``: each with ``key``, ``heading``, ``summary``, ``tag`` (whether to tag its locations)
-    and ``shots`` (each with ``key``, ``action`` and ``dialogue`` text)."""
-    script = []
-    for scene in scenes:
-        script.append(f"SCENE {scene['key']}{' (tag locations)' if scene['tag'] else ''}: {scene['heading']}")
-        if scene["summary"]:
-            script.append(f"  Summary: {scene['summary']}")
-        for shot in scene["shots"]:
-            script.append(f"  SHOT {shot['key']}: {shot['action']}")
-            if shot["dialogue"]:
-                script.append(f"    Dialogue: {shot['dialogue']}")
-    checklist = "\n".join(f"- {item}" for item in CHECKLIST)
-    return f"""The world's assets, by name:
-
-{_assets_block(world)}
-
-The script (only these scenes and shots need answers; a scene shown without "(tag locations)" is context only):
-
-{chr(10).join(script)}
-
-For each SCENE marked "(tag locations)": the location names (from LOCATIONS) where it happens.
-For each SHOT:
-- "characters": the CHARACTERS seen in that shot, and "objects": the OBJECTS seen in it. Use the exact names
-  above, and add ":variation" (e.g. "mara:older") only when the text clearly asks for that variation.
-  Leave out anyone or anything not in the lists.
-- "missing": which of these the shot's text does not mention at all (an empty list if it covers them all):
-{checklist}
-  Use the item names exactly as written. Do not suggest values.
-
-Answer with JSON shaped like:
-{{"scenes": {{"<scene key>": {{"locations": ["..."]}}}},
- "shots": {{"<shot key>": {{"characters": ["..."], "objects": ["..."], "missing": ["..."]}}}}}}"""
+def _shot_answer(world: Dict, shot: Dict, answers: Dict) -> Dict[str, Any]:
+    tags: Dict[str, List[str]] = {}
+    for folder in ("characters", "objects"):
+        tags[folder] = []
+        for i, asset in enumerate(world.get(folder, [])):
+            if answers[f"{folder}_{i}"]["noul"] < YES:
+                continue
+            variation = answers.get(f"{folder}_{i}_variation", {}).get("choice", _ANY)
+            tags[folder].append(asset["name"] if variation == _ANY else f"{asset['name']}:{variation}")
+    has_characters = bool(tags["characters"] or shot["dialogue"])
+    missing = [
+        item for i, item in enumerate(CHECKLIST)
+        if answers[f"check_{i}"]["noul"] < YES and (has_characters or item not in _NEEDS_CHARACTERS)
+    ]
+    return {"chars": tags["characters"], "objs": tags["objects"], "missing": missing}
 
 
-def _json(text: str) -> Dict[str, Any]:
-    match = re.search(r"\{.*\}", text, re.S)
-    if not match:
-        raise RuntimeError("the model did not answer with JSON")
-    return json.loads(match.group())
-
-
-def _clean(names: Any, allowed: set) -> List[str]:
-    """Only names the world has (``name`` or ``name:variation`` of a known name), each once."""
-    result = []
-    for name in names if isinstance(names, list) else []:
-        name = str(name).strip()
-        if name.split(":")[0] in allowed and name not in result:
-            result.append(name)
-    return result
+def _scene_request(world: Dict, scene: Dict) -> Dict:
+    questions = {
+        f"location_{i}": {"type": "noul",
+                          "instructions": {"question": "Does this scene happen in this location?", "location": _asset(asset)}}
+        for i, asset in enumerate(world.get("locations", []))
+    }
+    state = {"scene": scene["heading"], "scene_summary": scene["summary"] or None,
+             "shots": [shot["action"] for shot in scene["shots"]] or None}
+    return {"state": state, "questions": questions}
 
 
 def tag(world: Dict, scenes: List[Dict]) -> Dict[str, Any]:
-    """Ask the model. Returns ``{"scenes": {key: [locations]}, "shots": {key: {"chars", "objs", "missing"}}}``.
+    """``scenes``: each with ``key``, ``heading``, ``summary``, ``tag`` (whether to tag its locations)
+    and ``shots`` (each with ``key``, ``action`` and ``dialogue`` text).
 
-    Raises if the call fails or the answer is not JSON.
+    Returns ``{"scenes": {key: [locations]}, "shots": {key: {"chars", "objs", "missing"}}}``.
+    Raises if any call fails.
     """
-    from openai import OpenAI
-
-    client = OpenAI(api_key=_api_key("RUNWARE_API_KEY"), base_url=RUNWARE_URL, timeout=120)
-    response = client.chat.completions.create(
-        model=TEXT_MODEL,
-        messages=[{"role": "system", "content": _SYSTEM}, {"role": "user", "content": build_prompt(world, scenes)}],
-        max_tokens=8000,
-        temperature=0,
-    )
-    answer = _json(response.choices[0].message.content or "")
-    names = {folder: {asset["name"] for asset in world.get(folder, [])} for folder in ("characters", "locations", "objects")}
-    result: Dict[str, Any] = {"scenes": {}, "shots": {}}
-    for key, scene in (answer.get("scenes") or {}).items():
-        result["scenes"][str(key)] = _clean((scene or {}).get("locations"), names["locations"])
-    for key, shot in (answer.get("shots") or {}).items():
-        shot = shot or {}
-        result["shots"][str(key)] = {
-            "chars": _clean(shot.get("characters"), names["characters"]),
-            "objs": _clean(shot.get("objects"), names["objects"]),
-            "missing": [item for item in CHECKLIST if item in (shot.get("missing") or [])],
-        }
+    jobs = []  # (kind, key, extra, request)
+    for scene in scenes:
+        if scene["tag"] and world.get("locations"):
+            jobs.append(("scene", scene["key"], None, _scene_request(world, scene)))
+        for shot in scene["shots"]:
+            jobs.append(("shot", shot["key"], shot, _shot_request(world, scene, shot)))
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        answers = list(pool.map(lambda job: _post(job[3]), jobs))
+    result: Dict[str, Any] = {"scenes": {scene["key"]: [] for scene in scenes if scene["tag"]}, "shots": {}}
+    for (kind, key, shot, _), answer in zip(jobs, answers):
+        if kind == "scene":
+            result["scenes"][key] = [asset["name"] for i, asset in enumerate(world["locations"])
+                                     if answer[f"location_{i}"]["noul"] >= YES]
+        else:
+            result["shots"][key] = _shot_answer(world, shot, answer)
     return result

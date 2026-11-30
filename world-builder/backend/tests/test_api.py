@@ -34,4 +34,4 @@ def test_episode_routes(monkeypatch):
     assert client.post(f"{base}/{name}/shots/nope/generate").status_code == 404
     assert client.get(f"{base}").json()["episodes"][0]["shot_count"] == 3
     options = client.get("/assets/options").json()
-    assert options["checklist"] and options["text_model"] == "anthropic:claude@haiku-5.5"
+    assert options["checklist"] and options["text_model"] == "jev-1.14.0"
