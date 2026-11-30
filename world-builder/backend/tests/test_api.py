@@ -17,7 +17,7 @@ def test_episode_routes(monkeypatch):
     base = f"/worlds/{world}/episodes"
     name = client.post(base, json={"title": "Pilot"}).json()["name"]
     text = client.get(f"{base}/{name}").json()["text"]
-    edited = text.replace("Describe the next shot.", "Describe the next shot.\n\nOne more shot.")
+    edited = text.replace("Animation: What moves in it.", "Animation: What moves in it.\n\nOne more shot.")
 
     preview = client.post(f"{base}/{name}/preview", json={"text": edited}).json()
     assert preview["summary"]["changed"] and any(e["type"] == "heading" for e in preview["elements"])

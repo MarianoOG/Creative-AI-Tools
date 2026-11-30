@@ -7,11 +7,13 @@ For the scenes and shots that changed:
   (``mara`` or ``mara:older``). One yes/no question per character and object, so
   a shot can have any number of them; a pick-one question chooses the variation
   when the text asks for one. The caller only adds these to what is there.
-- **checklist**: which of :data:`CHECKLIST` each shot's text does not mention.
-  It only says what is missing, never what it should be: the writer decides.
+- **checklist**: which of :data:`CHECKLIST` each shot's text does not mention, in
+  two groups: the frame items asked of its ``Frame:`` text, the animation items
+  of its ``Animation:`` text. It only says what is missing, never what it should
+  be: the writer decides.
 
-One request per shot (its text in ``state``, all its questions together) and one
-per scene that needs locations, sent at the same time. The model is
+Three requests per shot (its tags, its frame checks, its animation checks) and
+one per scene that needs its location, all sent at the same time. The model is
 ``TEXT_MODEL`` (pinned, so the yes/no cut-off keeps meaning the same thing),
 with the ``JEV_API_KEY`` key. Nothing here writes files.
 """
@@ -30,22 +32,27 @@ TEXT_MODEL = os.environ.get("JEV_MODEL", "jev-1.14.0")
 #: A yes/no answer at or above this counts as yes.
 YES = 0.5
 
-#: What every shot is checked for, and the yes/no question asked for each.
-#: The model only says which are not mentioned.
-CHECKS = {
+#: What every shot is checked for, and the yes/no question asked for each. The model only says which are not
+#: mentioned. The frame group is asked of the shot's ``Frame:`` text, the animation group of its ``Animation:``
+#: text (both of the whole shot when it does not have them).
+FRAME_CHECKS = {
     "Framing (how wide or close)": "Does the text say how wide or close the shot is (for example wide, medium or close-up)?",
     "Camera angle": "Does the text say the camera angle (for example eye level, low angle, high angle, overhead)?",
-    "Camera movement": "Does the text say whether or how the camera moves (for example static, pan, tracking, push in)?",
-    "Who or what is in frame": "Does the text say who or what is seen in the shot?",
-    "What happens": "Does the text say what happens or what changes during the shot?",
-    "Emotion or delivery": "Does the text say how the characters feel, or how they act or deliver their lines?",
-    "Sound (ambience or effects)": "Does the text describe any sound in the shot, such as ambience, effects or music?",
-    "Cut to the next shot": "Does the text say how the shot ends or how it cuts or transitions to the next one?",
+    "Who or what is in frame": "Does the text say who or what is seen?",
+    "Emotion": "Does the text say how the characters feel, or what their faces or bodies express?",
 }
+ANIMATION_CHECKS = {
+    "What happens": "Does the text say what happens or what changes?",
+    "Character movement": "Does the text say how the characters or objects move (for example walks, turns, jumps, falls)?",
+    "Camera movement": "Does the text say whether or how the camera moves (for example static, pan, tracking, push in)?",
+    "Sound (ambience or effects)": "Does the text describe any sound, such as ambience, effects or music?",
+}
+CHECK_GROUPS = {"Frame": list(FRAME_CHECKS), "Animation": list(ANIMATION_CHECKS)}
+CHECKS = {**FRAME_CHECKS, **ANIMATION_CHECKS}
 CHECKLIST = list(CHECKS)
 
 #: Only asked about a shot with a character in it or a line of dialogue.
-_NEEDS_CHARACTERS = {"Emotion or delivery"}
+NEEDS_CHARACTERS = ["Emotion"]
 
 #: The choice that means "no particular variation" (not a valid asset name, so it cannot clash).
 _ANY = "-"
@@ -70,9 +77,8 @@ def _asset(asset: Dict) -> Dict[str, str]:
 
 
 def _shot_request(world: Dict, scene: Dict, shot: Dict) -> Dict:
+    """The tags, asked of the whole shot: which characters and objects are in it, and in which variation."""
     questions: Dict[str, Dict] = {}
-    for i, item in enumerate(CHECKLIST):
-        questions[f"check_{i}"] = {"type": "noul", "instructions": CHECKS[item]}
     for folder, kind in (("characters", "character"), ("objects", "object")):
         for i, asset in enumerate(world.get(folder, [])):
             questions[f"{folder}_{i}"] = {
@@ -93,6 +99,15 @@ def _shot_request(world: Dict, scene: Dict, shot: Dict) -> Dict:
     return {"state": state, "questions": questions}
 
 
+def _checks_request(shot: Dict, group: str) -> Dict:
+    """One checklist group, asked of the part of the shot it is about."""
+    items = CHECK_GROUPS[group]
+    text = shot.get(group.lower()) or shot["action"]
+    state = {"text": text, "dialogue": shot["dialogue"] or None} if group == "Animation" else {"text": text}
+    return {"state": state, "questions": {f"check_{CHECKLIST.index(item)}": {"type": "noul", "instructions": CHECKS[item]}
+                                          for item in items}}
+
+
 def _shot_answer(world: Dict, shot: Dict, answers: Dict) -> Dict[str, Any]:
     tags: Dict[str, List[str]] = {}
     for folder in ("characters", "objects"):
@@ -107,7 +122,8 @@ def _shot_answer(world: Dict, shot: Dict, answers: Dict) -> Dict[str, Any]:
     has_characters = bool(tags["characters"] or shot["dialogue"])
     missing = [
         item for i, item in enumerate(CHECKLIST)
-        if answers[f"check_{i}"]["noul"] < YES and (has_characters or item not in _NEEDS_CHARACTERS)
+        if f"check_{i}" in answers and answers[f"check_{i}"]["noul"] < YES
+        and (has_characters or item not in NEEDS_CHARACTERS)
     ]
     return {"chars": tags["characters"], "objs": tags["objects"], "missing": missing}
 
@@ -125,7 +141,7 @@ def _scene_request(world: Dict, scene: Dict) -> Dict:
 
 def tag(world: Dict, scenes: List[Dict]) -> Dict[str, Any]:
     """``scenes``: each with ``key``, ``heading``, ``summary``, ``tag`` (whether to tag its locations)
-    and ``shots`` (each with ``key``, ``action`` and ``dialogue`` text).
+    and ``shots`` (each with ``key``, ``action``, ``dialogue`` and, when marked, its ``frame`` and ``animation`` text).
 
     Returns ``{"scenes": {key: [locations]}, "shots": {key: {"chars", "objs", "missing"}}}``.
     Raises if any call fails.
@@ -136,13 +152,20 @@ def tag(world: Dict, scenes: List[Dict]) -> Dict[str, Any]:
             jobs.append(("scene", scene["key"], None, _scene_request(world, scene)))
         for shot in scene["shots"]:
             jobs.append(("shot", shot["key"], shot, _shot_request(world, scene, shot)))
+            for group in CHECK_GROUPS:
+                jobs.append(("checks", shot["key"], shot, _checks_request(shot, group)))
     with ThreadPoolExecutor(max_workers=8) as pool:
-        answers = list(pool.map(lambda job: _post(job[3]), jobs))
+        answers = list(pool.map(lambda job: _post(job[3]) if job[3]["questions"] else {}, jobs))
+    # A shot's answers come in three requests: its tags, then its two checklist groups.
+    merged: Dict[str, Dict] = {}
+    for (kind, key, _, _), answer in zip(jobs, answers):
+        if kind != "scene":
+            merged.setdefault(key, {}).update(answer)
     result: Dict[str, Any] = {"scenes": {scene["key"]: [] for scene in scenes if scene["tag"]}, "shots": {}}
     for (kind, key, shot, _), answer in zip(jobs, answers):
         if kind == "scene":
             choice = answer["location"]["choice"]
             result["scenes"][key] = [] if choice == _ANY else [choice]
-        else:
-            result["shots"][key] = _shot_answer(world, shot, answer)
+        elif kind == "shot":
+            result["shots"][key] = _shot_answer(world, shot, merged[key])
     return result

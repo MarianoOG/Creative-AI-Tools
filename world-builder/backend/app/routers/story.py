@@ -227,14 +227,15 @@ def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame
     It uses one of the Runware image models (the GPT ones at medium quality) at 1K, the size of the video, in the episode's
     aspect ratio and the world's style. It is sent the design of every character and object tagged on the
     shot and every location tagged on its scene, their descriptions, and the scene's heading and summary and
-    the shot's action (not its dialogue).
+    the shot's ``Frame:`` text as the image, its ``Animation:`` text only as what comes after (not its
+    dialogue), and told to draw the shot's first moment, as its video starts from this frame.
     """
     body = body or FinalFrame()
     check_world(world)
     view, scene_data, shot_data, _ = _shot(world, episode, shot)
-    description = story.shot_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
-    if not description.strip():
+    if not (scene_data["heading"] + scene_data["summary"] + shot_data["action"]).strip():
         raise HTTPException(422, "Describe the shot (or the scene) before generating it.")
+    description = story.frame_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
     style = read_style(world)
     if not style:
         raise HTTPException(422, "This world has no style yet - write one in Manage worlds.")

@@ -7,7 +7,7 @@ references the world does not have) and has Save and Discard. The views:
 - **Write**: the editor, with a narrower cheat sheet of Fountain to copy from.
 - **Preview**: the screenplay as it reads, unsaved edits included.
 - **Breakdown**: one scene at a time (picked at the top): its locations, the
-  characters and objects in it, then each shot's text (editable, saved one shot
+  characters and objects in it, then each shot's text (``Frame:`` and ``Animation:``; editable, saved one shot
   at a time) beside its characters, objects, clip length and checklist, as saved.
 
 The app's own notes (ids, tags, lengths) are kept in the file but never shown
@@ -34,7 +34,7 @@ from shared.worlds import render_world_switcher
 EDITOR_HEIGHT = 640
 
 #: A shot's text box in Breakdown: about as tall as the tags, length and checklist beside it.
-SHOT_BOX_HEIGHT = 250
+SHOT_BOX_HEIGHT = 282
 
 #: The views, with their icons, in the order the bar shows them.
 VIEWS = {"Write": ":material/edit_note:", "Preview": ":material/article:", "Breakdown": ":material/view_list:"}
@@ -56,7 +56,12 @@ CHEAT_SHEET = [
     ("Scene heading outdoors", "EXT. PLACE - NIGHT"),
     ("Any other heading (starts with a period)", ".ANYWHERE AT ALL"),
     ("Scene summary (under the heading)", "= What this scene is about, in a line."),
-    ("A shot: one paragraph of action", "What we see in this shot.\nMore lines with no blank line between them stay in the same shot."),
+    ("A shot: one paragraph, its first image, then what moves",
+     "Frame: Wide, low angle. Who or what we see and how they feel, as the shot starts.\n"
+     "Animation: What happens next: how they move, how the camera moves, what we hear."),
+    ("Frame: is the still image the video starts from; Animation: is everything after it. No blank line "
+     "between them, or they become two shots.", "Frame: Close on the lantern on the table.\n"
+     "Animation: Its flame flickers. The camera pushes in slowly."),
     ("Dialogue (right under the shot it belongs to)", "CHARACTER NAME\nWhat they say."),
     ("Dialogue with a parenthetical", "CHARACTER NAME\n(how they say it)\nWhat they say."),
     ("Voice over or off screen", "CHARACTER NAME (V.O.)\nWhat they say."),
@@ -206,7 +211,7 @@ def render_checks(lint: List[Dict], problems: List[Dict], text: str, column) -> 
     count = len(lint) + len(problems)
     if not count:
         column.caption(":material/check: Syntax OK", help="No syntax problems, and every name is in this world. "
-                       "The checklist is separate: see **To add** in Write and each shot in Breakdown.")
+                       "The checklist is separate: see each shot in Breakdown.")
         return
     lines = text.split("\n")
     with column.popover(f"{plural(count, 'syntax problem')}", icon=":material/warning:", width='stretch'):
@@ -322,34 +327,28 @@ def step_scene(key: str, numbers: List[int], step: int) -> None:
     st.session_state[key] = numbers[max(0, min(index, len(numbers) - 1))]
 
 
-def needs_characters(item: str) -> bool:
-    """Emotion is only checked on a shot with a character or dialogue (as the text model does)."""
-    return item == "Emotion or delivery"
-
-
 def short(item: str) -> str:
     """``Framing (how wide or close)`` -> ``Framing``."""
     return item.split(" (")[0]
 
 
-def render_checklist(shot: Dict, checklist: List[str]) -> None:
-    """Every checklist item with a tick (mentioned), a cross (not mentioned) or a dash (does not apply)."""
+def render_checklist(shot: Dict, checklist: Dict) -> None:
+    """The checklist in its two groups, Frame and Animation, side by side: a tick (mentioned), a cross (not
+    mentioned) or a dash (does not apply: emotion on a shot with no character) for each item."""
     if shot['missing'] is None:
         st.caption(":material/checklist: Not checked yet. Save or reprocess to check it.")
         return
     applies = bool(shot['characters'] or shot['dialogue'])
-    lines = []
-    for item in checklist:
-        if needs_characters(item) and not applies:
-            lines.append(f":gray[:material/remove: {short(item)}]")
-        elif item in shot['missing']:
-            lines.append(f":red[:material/close:] {short(item)}")
-        else:
-            lines.append(f":green[:material/check:] :gray[{short(item)}]")
-    half = (len(lines) + 1) // 2
-    left, right = st.columns(2, gap='small')
-    left.markdown("  \n".join(lines[:half]))
-    right.markdown("  \n".join(lines[half:]))
+    for column, (group, items) in zip(st.columns(2, gap='small'), checklist['groups'].items()):
+        lines = [f"**{group}**"]
+        for item in items:
+            if item in checklist['needs_characters'] and not applies:
+                lines.append(f":gray[:material/remove: {short(item)}]")
+            elif item in shot['missing']:
+                lines.append(f":red[:material/close:] {short(item)}")
+            else:
+                lines.append(f":green[:material/check:] :gray[{short(item)}]")
+        column.markdown("  \n".join(lines))
 
 
 def shot_blocks(view: Dict) -> Dict[str, tuple]:
@@ -391,7 +390,7 @@ def save_shot(world: str, episode: str, view: Dict, block: tuple, key: str) -> N
 
 
 def render_shot(world: str, episode: str, view: Dict, scene: Dict, shot: Dict, names: Dict, durations: List[int],
-                checklist: List[str], prefix: str, blocks: Dict, unsaved: bool) -> None:
+                checklist: Dict, prefix: str, blocks: Dict, unsaved: bool) -> None:
     """One shot: its text, editable, on the left; what was recognized in it and its checklist on the right."""
     with st.container(border=True):
         text_col, tags_col = st.columns([3, 2], gap='medium')
@@ -433,7 +432,7 @@ def render_shot(world: str, episode: str, view: Dict, scene: Dict, shot: Dict, n
             render_checklist(shot, checklist)
 
 
-def render_breakdown(world: str, episode: str, view: Dict, durations: List[int], checklist: List[str],
+def render_breakdown(world: str, episode: str, view: Dict, durations: List[int], checklist: Dict,
                      unsaved: bool) -> None:
     """One scene at a time: its locations, everyone and everything in it, then each shot with its tags."""
     if unsaved:
@@ -522,7 +521,9 @@ def main() -> None:
     if current == "Preview":
         render_preview(preview['elements'], text != view['text'])
     elif current == "Breakdown":
-        render_breakdown(world, episode, view, options['video']['durations'], options['checklist'],
+        render_breakdown(world, episode, view, options['video']['durations'],
+                         {'groups': options['checklist_groups'],
+                          'needs_characters': options['checklist_needs_characters']},
                          text != view['text'])
     else:
         render_write(world, episode, view)

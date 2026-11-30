@@ -11,7 +11,8 @@ WORLD = {
 }
 
 SCENES = [{"key": "s1", "heading": "INT. KITCHEN - DAY", "summary": "", "tag": True, "shots": [
-    {"key": "a", "action": "Close on the older Mara, smiling. She lifts the lantern.", "dialogue": ""},
+    {"key": "a", "action": "Frame: Close on the older Mara, smiling.\nAnimation: She lifts the lantern.",
+     "frame": "Close on the older Mara, smiling.", "animation": "She lifts the lantern.", "dialogue": ""},
     {"key": "b", "action": "Wide shot of the empty room.", "dialogue": ""},
 ]}]
 
@@ -28,9 +29,9 @@ def fake_post(sent):
             elif question["type"] == "choice":
                 answers[name] = {"type": "choice", "choice": "older", "confidence": 0.9, "probabilities": {}}
             elif name.startswith("check_"):
-                answers[name] = {"type": "noul", "noul": 0.9 if name in ("check_0", "check_3") else 0.1}
+                answers[name] = {"type": "noul", "noul": 0.9 if name in ("check_0", "check_2") else 0.1}
             else:  # characters and objects: only in shot a, and only mara and the lantern
-                seen = state["shot"].startswith("Close") and name in ("characters_0", "objects_0")
+                seen = state["shot"].startswith("Frame: Close") and name in ("characters_0", "objects_0")
                 answers[name] = {"type": "noul", "noul": 0.9 if seen else 0.1}
         return answers
     return post
@@ -40,15 +41,17 @@ def test_tags_and_checklist(monkeypatch):
     sent = []
     monkeypatch.setattr(tagging, "_post", fake_post(sent))
     result = tagging.tag(WORLD, SCENES)
-    assert len(sent) == 3  # one scene, two shots
+    assert len(sent) == 7  # one scene; per shot its tags, its frame checks and its animation checks
+    frame_checks = [r for r in sent if "text" in r["state"] and r["state"]["text"].startswith("Close")]
+    assert len(frame_checks) == 1 and set(frame_checks[0]["questions"]) == {"check_0", "check_1", "check_2", "check_3"}
     assert result["scenes"] == {"s1": ["kitchen"]}
     a, b = result["shots"]["a"], result["shots"]["b"]
     assert a["chars"] == ["mara:older"] and a["objs"] == ["lantern"]
     assert b["chars"] == [] and b["objs"] == []
-    everything_but_framing_and_who = [item for i, item in enumerate(tagging.CHECKLIST) if i not in (0, 3)]
+    everything_but_framing_and_who = [item for i, item in enumerate(tagging.CHECKLIST) if i not in (0, 2)]
     assert a["missing"] == everything_but_framing_and_who
     # No character and no dialogue: emotion is not asked of shot b.
-    assert b["missing"] == [item for item in everything_but_framing_and_who if item != "Emotion or delivery"]
+    assert b["missing"] == [item for item in everything_but_framing_and_who if item != "Emotion"]
 
 
 def test_variation_question_only_for_assets_with_several(monkeypatch):
@@ -57,7 +60,7 @@ def test_variation_question_only_for_assets_with_several(monkeypatch):
     tagging.tag(WORLD, SCENES)
     shot_questions = sent[1]["questions"]
     assert "characters_0_variation" in shot_questions and "characters_1_variation" not in shot_questions
-    assert len([q for q in shot_questions if q.startswith("check_")]) == len(tagging.CHECKLIST) == 8
+    assert len(tagging.CHECKLIST) == 8 and tagging.CHECK_GROUPS["Frame"][0] == tagging.CHECKLIST[0]
 
 
 def test_no_key_fails_clearly(monkeypatch):

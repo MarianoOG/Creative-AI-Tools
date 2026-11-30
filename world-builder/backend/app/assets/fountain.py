@@ -40,6 +40,8 @@ _TITLE_KEY = re.compile(r"^([A-Za-z][A-Za-z ]*):(.*)$")
 _HEADING_LIKE = re.compile(
     r"^[A-Z0-9 .'/&,]+ - .*(DAY|NIGHT|MORNING|EVENING|AFTERNOON|DAWN|DUSK|LATER|CONTINUOUS|SAME)$"
 )
+#: A shot's two parts, each at the start of a line: what its first frame shows, then what moves.
+_PART = re.compile(r"^(frame|animation)\s*:\s*", re.I)
 #: Note keys holding lists.
 LIST_KEYS = ("loc", "chars", "objs")
 
@@ -284,6 +286,15 @@ def _lint(lines: List[str], scenes: List[Dict], page_end: int) -> List[Dict[str,
             found.append({"line": number, "message": "A name on its own, with a blank line under it, is read as "
                           "action. Put what they say on the next line, with no blank line in between."})
     for scene in scenes:
+        for shot in scene["shots"]:
+            parts = split_action(shot["action"])
+            if not parts["marked"]:
+                found.append({"line": shot["start"], "message": "Split this shot into a line starting Frame: (what "
+                              "its first frame shows) and one starting Animation: (what moves after it)."})
+            elif not parts["frame"] or not parts["animation"]:
+                missing = "Frame:" if not parts["frame"] else "Animation:"
+                found.append({"line": shot["start"], "message": f"This shot has no {missing} line. Frame: and "
+                              "Animation: go in the same paragraph, with no blank line between them."})
         if not scene["shots"]:
             found.append({"line": scene["line"], "message": "This scene has no action yet, so it has no shots."})
     return found
@@ -307,6 +318,24 @@ def annotate(text: str, scene_notes: List[Dict], shot_notes: List[List[Dict]]) -
             if format_note(note):
                 lines[shot["end"]] = lines[shot["end"]].rstrip() + " " + format_note(note)
     return "\n".join(lines)
+
+
+def split_action(action: str) -> Dict[str, Any]:
+    """A shot's action as its ``frame`` (the line starting ``Frame:``, and any lines under it: what the shot's
+    first frame shows) and its ``animation`` (from ``Animation:`` on: what moves after that). ``marked`` says
+    whether the shot uses them; a shot that does not is all frame and all animation at once."""
+    parts: Dict[str, List[str]] = {"frame": [], "animation": []}
+    current = None
+    for line in action.split("\n"):
+        match = _PART.match(line.strip())
+        if match:
+            current = match.group(1).lower()
+            line = line.strip()[match.end():]
+        parts[current or "frame"].append(line.strip())
+    if current is None:
+        return {"frame": action, "animation": action, "marked": False}
+    return {"frame": "\n".join(parts["frame"]).strip(), "animation": "\n".join(parts["animation"]).strip(),
+            "marked": True}
 
 
 def shot_text(shot: Dict) -> str:

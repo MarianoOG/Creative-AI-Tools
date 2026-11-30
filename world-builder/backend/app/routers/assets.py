@@ -29,7 +29,7 @@ from app.assets.generation import (
 from app.assets.prompt_manager import (
     ASSET_DIRS, LEGACY_VIEW_CHANGES, STYLES, build_prompt, variation_description,
 )
-from app.assets.tagging import CHECKLIST, TEXT_MODEL
+from app.assets.tagging import CHECK_GROUPS, CHECKLIST, NEEDS_CHARACTERS, TEXT_MODEL
 from app.assets.worlds import DEFAULT_WORLD, read_style, slugify, world_dir
 from app.routers.common import call, check_world, provider_errors
 
@@ -203,6 +203,8 @@ def options() -> Dict:
         "price_estimates": PRICE_ESTIMATES,
         "aspect_ratios": list(ASPECT_RATIOS),
         "checklist": CHECKLIST,
+        "checklist_groups": CHECK_GROUPS,
+        "checklist_needs_characters": NEEDS_CHARACTERS,
         "text_model": TEXT_MODEL,
         "default_world": DEFAULT_WORLD,
         "video": {

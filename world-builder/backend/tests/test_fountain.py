@@ -43,7 +43,22 @@ def test_title_page_scenes_and_shots():
     ]
     assert second["action"] == "Close on the lantern." and second["note"] == {}
     assert [shot["action"] for shot in garden["shots"]] == ["The fox waits."]
-    assert not parsed["lint"]
+    # Only the hint to split each shot into Frame: and Animation:.
+    assert len(parsed["lint"]) == 3 and all("Frame:" in item["message"] for item in parsed["lint"])
+
+
+def test_frame_and_animation():
+    marked = fountain.split_action("Frame: Wide, low angle. Mara crouches.\nAnimation: She stands.\nThe camera pushes in.")
+    assert marked == {"frame": "Wide, low angle. Mara crouches.", "animation": "She stands.\nThe camera pushes in.",
+                      "marked": True}
+    assert fountain.split_action("Mara walks in.") == {"frame": "Mara walks in.", "animation": "Mara walks in.",
+                                                        "marked": False}
+    script = "INT. KITCHEN - DAY\n\nframe: Mara in the door.\nANIMATION: She walks in.\n\nFrame: The lantern.\n"
+    parsed = fountain.parse(script)
+    assert len(parsed["scenes"][0]["shots"]) == 2
+    assert [item["message"] for item in parsed["lint"]] == [
+        "This shot has no Animation: line. Frame: and Animation: go in the same paragraph, with no blank line "
+        "between them."]
 
 
 def test_strip_and_annotate_round_trip():

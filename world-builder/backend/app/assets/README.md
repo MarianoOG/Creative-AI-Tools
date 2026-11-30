@@ -164,16 +164,17 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
   `POST .../preview` says what a save would change, without saving.
 - **Tags and checklist**: on save, new and changed shots (and scenes) go to the
   TypeSafe's Jev model (System One API, `JEV_API_KEY`, pinned to `jev-1.14.0`;
-  `JEV_MODEL` changes it). Each shot is one request with its text as the state
-  and only yes/no and pick-one questions, all sent at the same time: one yes/no
-  per character and object of the world (is it seen?), a pick-one for the
-  variation when an asset has several, and one yes/no per checklist item
-  (framing, camera angle, camera movement, who or what is in frame, what
-  happens, emotion or delivery, sound, the cut to the next shot). Emotion is
-  only checked on a shot with a character or dialogue. Each scene that needs
-  its location is one more request, one pick-one question (a scene has one
-  location). The model only adds: a shot keeps every tag it has, and a scene
-  that has a location keeps it. A yes is a
+  `JEV_MODEL` changes it). A shot is three requests, all sent at the same
+  time, with only yes/no and pick-one questions: its tags (asked of the whole
+  shot: one yes/no per character and object of the world, a pick-one for the
+  variation when an asset has several), its **Frame** checks (framing, camera
+  angle, who or what is in frame, emotion) asked of its `Frame:` text, and its
+  **Animation** checks (what happens, character movement, camera movement,
+  sound) asked of its `Animation:` text; a shot without them is checked whole.
+  Emotion only counts on a shot with a character or dialogue. Each scene that
+  needs its location is one more request, one pick-one question (a scene has
+  one location). The model only adds: a shot keeps every tag it has, and a
+  scene that has a location keeps it. A yes is a
   probability of 0.5 or more. It never suggests values.
   Tags set by hand (`PATCH .../shots/{shot}`, `PATCH .../scenes/{scene}`) are
   not touched by the model again. If the call fails, the save goes through
