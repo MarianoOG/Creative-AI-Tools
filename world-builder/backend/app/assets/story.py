@@ -378,7 +378,8 @@ def _tag(world: str, parsed: Dict, scene_notes: List[Dict], shot_notes: List[Lis
     except Exception as exc:  # the save must never be lost to a tagging failure
         return f"Tags and checklist were not updated ({exc}). Use Reprocess to try again."
     for scene_note in scene_notes:
-        if scene_note["id"] in scene_jobs and scene_note["id"] in answer["scenes"]:
+        # The model only adds: a scene that has a location keeps it; a shot keeps every tag it has.
+        if scene_note["id"] in scene_jobs and scene_note["id"] in answer["scenes"] and not scene_note.get("loc"):
             scene_note["loc"] = answer["scenes"][scene_note["id"]]
     for scene, notes in zip(parsed["scenes"], shot_notes):
         for shot, note in zip(scene["shots"], notes):
@@ -386,7 +387,10 @@ def _tag(world: str, parsed: Dict, scene_notes: List[Dict], shot_notes: List[Lis
             if result is None:
                 continue
             if note["id"] in shot_jobs:
-                note["chars"], note["objs"] = result["chars"], result["objs"]
+                for key in ("chars", "objs"):
+                    current = list(note.get(key, []))
+                    bases = {name.split(":")[0] for name in current}
+                    note[key] = current + [name for name in result[key] if name.split(":")[0] not in bases]
             entry = meta["shots"].setdefault(note["id"], {})
             entry["check"] = {"hash": _text_hash(shot), "missing": result["missing"]}
     return None

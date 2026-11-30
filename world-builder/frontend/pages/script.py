@@ -290,6 +290,24 @@ def tag_picker(label: str, options: List[str], current: List[str], key: str, sav
                    on_change=save[0], args=save[1])
 
 
+def save_location(world: str, episode: str, scene_id: str, key: str) -> None:
+    chosen = st.session_state[key]
+    try:
+        api.patch(f"{episode_url(world, episode)}/scenes/{scene_id}", json={'locations': [chosen] if chosen else []})
+    except api.ApiError as exc:
+        st.session_state.notice = ('error', f"Could not save the location: {exc}")
+
+
+def location_picker(world: str, episode: str, scene: Dict, options: List[str], key: str) -> None:
+    """A scene has one location (or none yet)."""
+    current = scene['locations'][0] if scene['locations'] else None
+    # Keep a name whose asset is gone, so a save never drops it silently.
+    choices = options + ([current] if current and current not in options else [])
+    st.selectbox("Location", choices, index=choices.index(current) if current else None, key=key,
+                 format_func=reference_label, placeholder="Pick the location",
+                 on_change=save_location, args=(world, episode, scene['id'], key))
+
+
 def md(text: str) -> str:
     """``text`` shown as written: Markdown and LaTeX characters escaped."""
     return "".join("\\" + char if char in MARKDOWN_SPECIAL else char for char in text)
@@ -450,15 +468,15 @@ def render_breakdown(world: str, episode: str, view: Dict, durations: List[int],
     with loc_col:
         if scene['id']:
             loc_key = f"{prefix}_{scene['id']}_loc"
-            tag_picker("Locations", names['locations'], scene['locations'], loc_key,
-                       (save_tags, (world, episode, f"scenes/{scene['id']}", 'locations', loc_key)))
+            location_picker(world, episode, scene, names['locations'], loc_key)
         else:
             st.caption("Save or reprocess to tag this scene.")
     in_scene = {field: list(dict.fromkeys(name for shot in scene['shots'] for name in shot[field]))
                 for field in ('characters', 'objects')}
     chars_col.markdown(f"**Characters in this scene**  \n{chips(in_scene['characters'])}")
     objs_col.markdown(f"**Objects in this scene**  \n{chips(in_scene['objects'])}")
-    st.caption("Tags are filled in by the text model when you save. Change them here; your choice then stays.")
+    st.caption("When you save, the text model adds the characters and objects it finds, and the location if the "
+               "scene has none. It never removes a tag: remove them here.")
     for shot in scene['shots']:
         render_shot(world, episode, view, scene, shot, names, durations, checklist, prefix, blocks, unsaved)
     if not scene['shots']:

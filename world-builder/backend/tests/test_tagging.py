@@ -22,10 +22,11 @@ def fake_post(sent):
         questions, state = request["questions"], request["state"]
         answers = {}
         for name, question in questions.items():
-            if question["type"] == "choice":
+            if name == "location":
+                assert set(question["criteria"]) == {"-", "kitchen", "garden"}
+                answers[name] = {"type": "choice", "choice": "kitchen", "confidence": 0.9, "probabilities": {}}
+            elif question["type"] == "choice":
                 answers[name] = {"type": "choice", "choice": "older", "confidence": 0.9, "probabilities": {}}
-            elif name.startswith("location_"):
-                answers[name] = {"type": "noul", "noul": 0.9 if name == "location_0" else 0.1}
             elif name.startswith("check_"):
                 answers[name] = {"type": "noul", "noul": 0.9 if name in ("check_0", "check_3") else 0.1}
             else:  # characters and objects: only in shot a, and only mara and the lantern

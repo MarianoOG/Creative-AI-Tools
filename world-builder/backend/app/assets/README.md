@@ -171,10 +171,12 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
   (framing, camera angle, camera movement, who or what is in frame, what
   happens, emotion or delivery, sound, the cut to the next shot). Emotion is
   only checked on a shot with a character or dialogue. Each scene that needs
-  locations is one more request, one yes/no per location. A yes is a
+  its location is one more request, one pick-one question (a scene has one
+  location). The model only adds: a shot keeps every tag it has, and a scene
+  that has a location keeps it. A yes is a
   probability of 0.5 or more. It never suggests values.
   Tags set by hand (`PATCH .../shots/{shot}`, `PATCH .../scenes/{scene}`) are
-  not changed by the model again. If the call fails, the save goes through
+  not touched by the model again. If the call fails, the save goes through
   without them.
 - **Reprocess** (`POST .../reprocess`) reads the file as it is on disk (after
   editing it in another app) and fills in missing ids, tags and checklists.

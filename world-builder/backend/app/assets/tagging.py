@@ -2,10 +2,11 @@
 
 For the scenes and shots that changed:
 
-- **tags**: the world's locations in each scene, and its characters and objects
-  in each shot, by asset name (``mara`` or ``mara:older``). One yes/no question
-  per asset, so a shot can have any number of them; a pick-one question chooses
-  the variation when the text asks for one.
+- **tags**: the world's location of each scene (one pick-one question: a scene
+  has one location), and its characters and objects in each shot, by asset name
+  (``mara`` or ``mara:older``). One yes/no question per character and object, so
+  a shot can have any number of them; a pick-one question chooses the variation
+  when the text asks for one. The caller only adds these to what is there.
 - **checklist**: which of :data:`CHECKLIST` each shot's text does not mention.
   It only says what is missing, never what it should be: the writer decides.
 
@@ -110,14 +111,14 @@ def _shot_answer(world: Dict, shot: Dict, answers: Dict) -> Dict[str, Any]:
 
 
 def _scene_request(world: Dict, scene: Dict) -> Dict:
-    questions = {
-        f"location_{i}": {"type": "noul",
-                          "instructions": {"question": "Does this scene happen in this location?", "location": _asset(asset)}}
-        for i, asset in enumerate(world.get("locations", []))
-    }
+    """One pick-one question: the scene's one location, or none of them."""
+    criteria = {_ANY: "None of these locations"}
+    criteria.update({asset["name"]: asset.get("description", "").strip()[:300] or None
+                     for asset in world.get("locations", [])})
     state = {"scene": scene["heading"], "scene_summary": scene["summary"] or None,
              "shots": [shot["action"] for shot in scene["shots"]] or None}
-    return {"state": state, "questions": questions}
+    return {"state": state, "questions": {"location": {
+        "type": "choice", "instructions": "Where does this scene happen?", "criteria": criteria}}}
 
 
 def tag(world: Dict, scenes: List[Dict]) -> Dict[str, Any]:
@@ -138,8 +139,8 @@ def tag(world: Dict, scenes: List[Dict]) -> Dict[str, Any]:
     result: Dict[str, Any] = {"scenes": {scene["key"]: [] for scene in scenes if scene["tag"]}, "shots": {}}
     for (kind, key, shot, _), answer in zip(jobs, answers):
         if kind == "scene":
-            result["scenes"][key] = [asset["name"] for i, asset in enumerate(world["locations"])
-                                     if answer[f"location_{i}"]["noul"] >= YES]
+            choice = answer["location"]["choice"]
+            result["scenes"][key] = [] if choice == _ANY else [choice]
         else:
             result["shots"][key] = _shot_answer(world, shot, answer)
     return result
