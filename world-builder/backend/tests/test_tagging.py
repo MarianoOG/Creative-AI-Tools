@@ -72,11 +72,3 @@ def test_no_key_fails_clearly(monkeypatch):
     else:
         raise AssertionError("expected an error")
 
-
-def test_in_frame_keeps_only_who_the_frame_shows(monkeypatch):
-    def post(request):
-        return {name: {"type": "noul", "noul": 0.9 if q["instructions"].get("character", {}).get("name") == "mara" else 0.1}
-                for name, q in request["questions"].items()}
-    monkeypatch.setattr(tagging, "_post", post)
-    kept = tagging.in_frame(WORLD, "Mara alone in the door.", {"characters": ["mara:older", "tom"], "objects": ["lantern"]})
-    assert kept == {"characters": ["mara:older"], "objects": []}

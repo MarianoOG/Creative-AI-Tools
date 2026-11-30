@@ -8,8 +8,7 @@ from fastapi import APIRouter, HTTPException
 from PIL import Image
 from pydantic import BaseModel
 
-from app.assets import library, story, tagging, video
-from app.assets.fountain import split_action
+from app.assets import library, story, video
 from app.assets.generation import (
     ASPECT_RATIOS, FINAL_PROVIDERS, FINAL_QUALITY, FINAL_RESOLUTION, generate_image,
 )
@@ -196,21 +195,6 @@ def _is_panorama(path) -> bool:
         return False
 
 
-def _frame_cast(world: str, shot: Dict) -> Dict:
-    """The shot as its frame sees it: with a ``Frame:`` line, only the tagged characters and objects that line
-    shows (asked of the text model), so no one who only comes in during the animation is drawn. Without one, or
-    if the model cannot be reached, every tag."""
-    parts = split_action(shot["action"])
-    if not parts["marked"] or not parts["frame"]:
-        return shot
-    try:
-        kept = tagging.in_frame(read_world(world), parts["frame"], {"characters": shot["characters"],
-                                                                    "objects": shot["objects"]})
-    except Exception:  # a frame is never blocked by the text model
-        return shot
-    return {**shot, **kept}
-
-
 def _final_references(world: str, scene: Dict, shot: Dict) -> tuple[List, List[str]]:
     """A final frame's references: the design of each asset tagged on the shot, with one label per image."""
     paths, labels = [], []
@@ -251,15 +235,14 @@ def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame
     view, scene_data, shot_data, _ = _shot(world, episode, shot)
     if not (scene_data["heading"] + scene_data["summary"] + shot_data["action"]).strip():
         raise HTTPException(422, "Describe the shot (or the scene) before generating it.")
-    frame_shot = _frame_cast(world, shot_data)
-    description = story.frame_description(scene_data, frame_shot, _cast(world, scene_data, frame_shot))
+    description = story.frame_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
     style = read_style(world)
     if not style:
         raise HTTPException(422, "This world has no style yet - write one in Manage worlds.")
     provider = body.provider or view["final_provider"]
     if provider not in FINAL_PROVIDERS:
         raise HTTPException(422, f"a final frame's provider must be one of {list(FINAL_PROVIDERS)}")
-    references, labels = _final_references(world, scene_data, frame_shot)
+    references, labels = _final_references(world, scene_data, shot_data)
     if labels:
         description += "\n\nReference images, in order:\n" + "\n".join(
             f"{number}. {label}" for number, label in enumerate(labels, start=1)
