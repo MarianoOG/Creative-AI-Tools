@@ -125,7 +125,9 @@ def asset_names(world: str) -> Dict[str, List[str]]:
         names[field] = [
             ref
             for asset in assets
-            for ref in [asset['name'], *(variation['ref'] for variation in asset['variations'])]
+            # The preferred variation is the bare name, so it is not listed a second time by its own name.
+            for ref in [asset['name'], *(variation['ref'] for variation in asset['variations']
+                                         if variation['name'] != asset.get('preferred'))]
         ]
     return names
 

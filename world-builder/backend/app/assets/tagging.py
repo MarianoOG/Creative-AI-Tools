@@ -101,7 +101,9 @@ def _shot_answer(world: Dict, shot: Dict, answers: Dict) -> Dict[str, Any]:
             if answers[f"{folder}_{i}"]["noul"] < YES:
                 continue
             variation = answers.get(f"{folder}_{i}_variation", {}).get("choice", _ANY)
-            tags[folder].append(asset["name"] if variation == _ANY else f"{asset['name']}:{variation}")
+            # The preferred variation is the bare name.
+            plain = variation in (_ANY, asset.get("preferred"))
+            tags[folder].append(asset["name"] if plain else f"{asset['name']}:{variation}")
     has_characters = bool(tags["characters"] or shot["dialogue"])
     missing = [
         item for i, item in enumerate(CHECKLIST)
