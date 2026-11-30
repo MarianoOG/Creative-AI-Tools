@@ -44,7 +44,7 @@ CHECKS = {
 CHECKLIST = list(CHECKS)
 
 #: Only asked about a shot with a character in it or a line of dialogue.
-_NEEDS_CHARACTERS = {"Emotion or delivery"}
+NEEDS_CHARACTERS = {"Emotion or delivery"}
 
 #: The choice that means "no particular variation" (not a valid asset name, so it cannot clash).
 _ANY = "-"
@@ -104,7 +104,7 @@ def _shot_answer(world: Dict, shot: Dict, answers: Dict) -> Dict[str, Any]:
     has_characters = bool(tags["characters"] or shot["dialogue"])
     missing = [
         item for i, item in enumerate(CHECKLIST)
-        if answers[f"check_{i}"]["noul"] < YES and (has_characters or item not in _NEEDS_CHARACTERS)
+        if answers[f"check_{i}"]["noul"] < YES and (has_characters or item not in NEEDS_CHARACTERS)
     ]
     return {"chars": tags["characters"], "objs": tags["objects"], "missing": missing}
 

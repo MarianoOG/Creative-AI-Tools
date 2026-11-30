@@ -2,13 +2,16 @@
 
 A bar at the top stays on screen as the page scrolls: it picks the view, says
 what saving would change, opens the problems (syntax in the editor's text,
-references the world does not have) and has Save and Discard. The views:
+references the world does not have; not the checklist) and has Save and Discard. The views:
 
-- **Write**: the editor, with a narrower cheat sheet of Fountain to copy from.
+- **Write**: the editor, with a narrower column beside it: either what the
+  shots could still say (the checklist's gaps, shot by shot, with their line)
+  or a cheat sheet of Fountain to copy from.
 - **Preview**: the screenplay as it reads, unsaved edits included.
 - **Breakdown**: one scene at a time (picked at the top): its locations, the
   characters and objects in it, then each shot's action and dialogue beside its
-  characters, objects, clip length and checklist, as saved.
+  characters, objects, clip length and checklist (a tick or a cross for each
+  check), as saved, under a written summary of what the scene's shots lack.
 
 The app's own notes (ids, tags, lengths) are kept in the file but never shown
 in the editor, so they cannot be deleted by accident. Save asks first, listing
@@ -21,13 +24,13 @@ edited in another app.
 from __future__ import annotations
 
 import html
-from typing import Dict, List
+from typing import Dict, List, Tuple
 
 import streamlit as st
 
 import api
 from shared.state import notify, show_notice
-from shared.story import asset_names, episode_url, excerpt, pick_episode, reference_label
+from shared.story import asset_names, episode_url, excerpt, pick_episode, reference_label, shot_label
 from shared.ui import plural, top_bar, view_picker
 from shared.worlds import render_world_switcher
 
@@ -35,6 +38,9 @@ EDITOR_HEIGHT = 640
 
 #: The views, with their icons, in the order the bar shows them.
 VIEWS = {"Write": ":material/edit_note:", "Preview": ":material/article:", "Breakdown": ":material/view_list:"}
+
+#: What the column beside the editor shows.
+SIDE_PANELS = {"To add": ":material/checklist:", "Cheat sheet": ":material/description:"}
 
 #: Characters escaped when script text is shown as Markdown.
 MARKDOWN_SPECIAL = set("\\`*_{}[]<>()#+-.!|$~")
@@ -201,11 +207,13 @@ def unsaved_text(world: str, episode: str, view: Dict) -> str:
 def render_checks(lint: List[Dict], problems: List[Dict], text: str, column) -> None:
     """One button that opens the syntax problems (in the editor's text) and the references the world lacks (saved)."""
     count = len(lint) + len(problems)
+    scope = ("Fountain syntax, and names the world does not have. Not the checklist: that is in "
+             "**To add** beside the editor and in **Breakdown**.")
     if not count:
-        column.caption(":material/check: No problems")
+        column.caption(":material/check: Syntax OK", help=scope)
         return
     lines = text.split("\n")
-    with column.popover(f"{plural(count, 'problem')}", icon=":material/warning:", width='stretch'):
+    with column.popover(f"{plural(count, 'problem')}", icon=":material/warning:", width='stretch', help=scope):
         if lint:
             st.markdown("**Syntax**")
             for item in lint:
@@ -241,8 +249,8 @@ def render_bar(world: str, episode: str, view: Dict, text: str, preview: Dict) -
             st.rerun()
 
 
-def render_write(world: str, episode: str, view: Dict) -> None:
-    """The editor, with the cheat sheet in a narrower column beside it."""
+def render_write(world: str, episode: str, view: Dict, checks: Dict) -> None:
+    """The editor, with what the shots could still say (or the cheat sheet) in a narrower column beside it."""
     drafts = st.session_state.drafts
     key = f"editor_{world}_{episode}_{st.session_state.script_revision}"
 
@@ -258,7 +266,11 @@ def render_write(world: str, episode: str, view: Dict) -> None:
         st.caption("The changes above and the other views update when you click outside the editor "
                    "(or press Ctrl+Enter).")
     with cheat_col:
-        render_cheat_sheet()
+        panel = view_picker(SIDE_PANELS, 'script_side_panel')
+        if panel == "To add":
+            render_to_add(world, episode, view, checks, unsaved_text(world, episode, view) != view['text'])
+        else:
+            render_cheat_sheet()
 
 
 def render_preview(elements: List[Dict], unsaved: bool) -> None:
@@ -301,7 +313,7 @@ def step_scene(key: str, numbers: List[int], step: int) -> None:
 
 
 def render_shot(world: str, episode: str, scene: Dict, shot: Dict, names: Dict, durations: List[int],
-                prefix: str) -> None:
+                checks: Dict, prefix: str) -> None:
     """One shot: its action and dialogue on the left, what was recognized in it on the right."""
     with st.container(border=True):
         text_col, tags_col = st.columns([3, 2], gap='medium')
@@ -319,22 +331,22 @@ def render_shot(world: str, episode: str, scene: Dict, shot: Dict, names: Dict, 
                 key = f"{prefix}_{shot['id']}_{field}"
                 tag_picker(field.capitalize(), names[field], shot[field], key,
                            (save_tags, (world, episode, f"shots/{shot['id']}", field, key)))
-            length_col, check_col = st.columns([1, 2], vertical_alignment='bottom')
             key = f"{prefix}_{shot['id']}_duration"
-            length_col.selectbox(
+            st.selectbox(
                 "Length", durations, index=durations.index(shot['duration']), format_func=lambda s: f"{s} s",
                 key=key, help="The clip's length on the Video page.",
                 on_change=save_tags, args=(world, episode, f"shots/{shot['id']}", 'duration', key),
             )
-            if shot['missing']:
-                check_col.caption(":material/checklist: Not mentioned: " + ", ".join(shot['missing']).lower() + ".")
-            elif shot['missing'] is None:
-                check_col.caption(":material/checklist: Not checked yet.")
+            marks = check_marks(shot, checks)
+            if marks:
+                st.markdown(f"**Checklist** · {sum(m == 'ok' for _, m in marks)} of "
+                            f"{sum(m != 'skip' for _, m in marks)}  \n" + marks_line(marks))
             else:
-                check_col.caption(":material/check: Checklist complete.")
+                st.caption(":material/checklist: Checklist not run yet: save or reprocess.")
 
 
-def render_breakdown(world: str, episode: str, view: Dict, durations: List[int], unsaved: bool) -> None:
+def render_breakdown(world: str, episode: str, view: Dict, durations: List[int], checks: Dict,
+                     unsaved: bool) -> None:
     """One scene at a time: its locations, everyone and everything in it, then each shot with its tags."""
     if unsaved:
         st.info("The breakdown shows the saved script. Save to see your edits here.", icon=":material/info:")
@@ -375,16 +387,96 @@ def render_breakdown(world: str, episode: str, view: Dict, durations: List[int],
     chars_col.markdown(f"**Characters in this scene**  \n{chips(in_scene['characters'])}")
     objs_col.markdown(f"**Objects in this scene**  \n{chips(in_scene['objects'])}")
     st.caption("Tags are filled in by the text model when you save. Change them here; your choice then stays.")
+    with st.container(border=True):
+        st.markdown("**What this scene's shots could still say**")
+        render_gaps([(scene, shot) for shot in scene['shots']], checks)
     for shot in scene['shots']:
-        render_shot(world, episode, scene, shot, names, durations, prefix)
+        render_shot(world, episode, scene, shot, names, durations, checks, prefix)
     if not scene['shots']:
         st.caption("No shots in this scene yet: a shot is a paragraph of action under the heading.")
 
 
+def check_marks(shot: Dict, checks: Dict) -> List[Tuple[str, str]]:
+    """``(check, 'ok' | 'missing' | 'skip')`` for every check, in order; empty if the shot was not checked.
+    ``skip``: a check that only applies to shots with characters, on a shot with none."""
+    if shot['missing'] is None:
+        return []
+    applies = bool(shot['characters'] or shot['dialogue'])
+    return [(item, 'missing' if item in shot['missing']
+             else 'skip' if item in checks['needs_characters'] and not applies else 'ok')
+            for item in checks['all']]
+
+
+def marks_line(marks: List[Tuple[str, str]], only_missing: bool = False) -> str:
+    """The checks as badges: a green tick for each one the text covers, a red cross for each it lacks."""
+    badges = []
+    for item, mark in marks:
+        if mark == 'missing':
+            badges.append(f":red-badge[:material/close: {md(item)}]")
+        elif not only_missing:
+            badges.append(f":green-badge[:material/check: {md(item)}]" if mark == 'ok'
+                          else f":gray-badge[:material/remove: {md(item)} (no one in the shot)]")
+    return " ".join(badges)
+
+
+def render_gaps(shots: List[Tuple[Dict, Dict]], checks: Dict) -> None:
+    """A written summary of ``shots``: how many checks they pass, then each check they lack, most often first,
+    with the shots that lack it."""
+    checked = [(scene, shot, check_marks(shot, checks)) for scene, shot in shots if shot['missing'] is not None]
+    unchecked = len(shots) - len(checked)
+    if not checked:
+        st.caption("No shot checked yet: save or reprocess to run the checklist." if shots else "No shots yet.")
+        return
+    passed = sum(mark == 'ok' for _, _, marks in checked for _, mark in marks)
+    total = sum(mark != 'skip' for _, _, marks in checked for _, mark in marks)
+    complete = sum(all(mark != 'missing' for _, mark in marks) for _, _, marks in checked)
+    line = f"{passed} of {total} checks covered · {plural(complete, 'shot')} complete of {len(checked)} checked"
+    if unchecked:
+        line += f" · {unchecked} not checked yet"
+    st.caption(line)
+    lacking = {item: [shot_label(scene, shot) for scene, shot, marks in checked
+                      if (item, 'missing') in marks] for item in checks['all']}
+    lacking = sorted(((item, labels) for item, labels in lacking.items() if labels), key=lambda pair: -len(pair[1]))
+    if not lacking:
+        st.markdown(":green[:material/check:] Every checked shot covers the whole checklist.")
+        return
+    for item, labels in lacking:
+        where = "every shot" if len(labels) == len(checked) and len(checked) > 1 else f"shot{'s' * (len(labels) > 1)} {', '.join(labels)}"
+        st.markdown(f":red[:material/close:] **{md(item)}**: missing in {where}")
+
+
+def render_to_add(world: str, episode: str, view: Dict, checks: Dict, unsaved: bool) -> None:
+    """What the shots could still say: the summary for the scene picked (or all), then each shot with a gap,
+    with its line in the editor, so it can be found and filled in while writing."""
+    scenes = view['scenes']
+    if not scenes:
+        st.caption("No scenes yet: the checklist runs on each shot when you save.")
+        return
+    key = f"to_add_scene_{world}_{episode}"
+    numbers = [0] + [scene['number'] for scene in scenes]
+    if st.session_state.get(key) not in numbers:
+        st.session_state[key] = 0
+    number = st.selectbox("Scene", numbers, key=key, label_visibility='collapsed',
+                          format_func=lambda n: "All scenes" if n == 0 else f"{n}. {scenes[n - 1]['heading']}")
+    picked = scenes if number == 0 else [scenes[number - 1]]
+    with st.container(height=EDITOR_HEIGHT - 110, border=False):
+        if unsaved:
+            st.caption(":material/info: As last saved. Save to check your edits.")
+        render_gaps([(scene, shot) for scene in picked for shot in scene['shots']], checks)
+        for scene in picked:
+            for shot in scene['shots']:
+                marks = check_marks(shot, checks)
+                if not any(mark == 'missing' for _, mark in marks):
+                    continue
+                with st.container(border=True):
+                    st.markdown(f"**{shot_label(scene, shot)}** · line {shot['line'] + 1}  \n"
+                                f":gray[{md(excerpt(shot['action'], 70))}]")
+                    st.markdown(marks_line(marks, only_missing=True))
+
+
 def render_cheat_sheet() -> None:
-    st.markdown("**Cheat sheet**")
     st.caption("Copy a block with the icon at its top right. A blank line goes between blocks.")
-    with st.container(height=EDITOR_HEIGHT - 60, border=False):
+    with st.container(height=EDITOR_HEIGHT - 110, border=False):
         for label, snippet in CHEAT_SHEET:
             st.caption(label)
             st.code(snippet, language=None, wrap_lines=True)
@@ -416,13 +508,14 @@ def main() -> None:
     show_notice()
     render_notices(view)
 
+    checks = {'all': options['checklist'], 'needs_characters': set(options['checklist_needs_characters'])}
     current = st.session_state.script_view
     if current == "Preview":
         render_preview(preview['elements'], text != view['text'])
     elif current == "Breakdown":
-        render_breakdown(world, episode, view, options['video']['durations'], text != view['text'])
+        render_breakdown(world, episode, view, options['video']['durations'], checks, text != view['text'])
     else:
-        render_write(world, episode, view)
+        render_write(world, episode, view, checks)
 
 
 main()

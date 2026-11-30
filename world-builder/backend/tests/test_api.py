@@ -35,3 +35,4 @@ def test_episode_routes(monkeypatch):
     assert client.get(f"{base}").json()["episodes"][0]["shot_count"] == 3
     options = client.get("/assets/options").json()
     assert options["checklist"] and options["text_model"] == "jev-1.14.0"
+    assert set(options["checklist_needs_characters"]) <= set(options["checklist"])
