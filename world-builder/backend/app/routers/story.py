@@ -162,27 +162,32 @@ def restore_version(world: str, episode: str, body: Version) -> Dict:
     return call(story.restore_version, world, episode, body.version)
 
 
-def _cast_line(assets: Dict[str, Dict], reference: str, asset_type: str) -> str:
-    """One line of a shot's cast: the asset's name and description, and the variation's change if one is named."""
+def _cast_line(assets: Dict[str, Dict], reference: str, asset_type: str, has_image: bool) -> str:
+    """One line of a shot's cast: the asset's name, plus its description (and the variation's change if one is
+    named) only when it has no image yet. An image already shows the design; its words would only add noise."""
     name, _, variation = reference.partition(":")
+    label = f"{name.replace('_', ' ')} ({asset_type})"
+    if has_image:
+        return label
     asset = assets.get(name, {})
     parts = [asset.get("description", "").strip()]
     change = next((v["description"] for v in asset.get("variations", []) if v["name"] == variation), "")
     if change.strip():
         parts.append(f"{variation}: {change.strip()}")
     details = ". ".join(part for part in parts if part)
-    label = f"{name.replace('_', ' ')} ({asset_type})"
     return f"{label}: {details}" if details else label
 
 
 def _cast(world: str, scene: Dict, shot: Dict) -> List[str]:
-    """One line per character, location and object tagged on the shot (locations on its scene), in that order."""
+    """One line per character, location and object tagged on the shot (locations on its scene), in that order:
+    its name, and its description only if it has no image yet."""
     world_data = read_world(world)
     tagged = story.references(scene, shot)
     cast = []
     for asset_type, folder in ASSET_DIRS.items():
         assets = {asset["name"]: asset for asset in world_data[folder]}
-        cast += [_cast_line(assets, reference, asset_type) for reference in tagged[folder]]
+        images = library.reference_paths(world, asset_type)
+        cast += [_cast_line(assets, reference, asset_type, reference in images) for reference in tagged[folder]]
     return cast
 
 
@@ -226,7 +231,7 @@ def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame
 
     It uses one of the Runware image models (the GPT ones at medium quality) at 1K, the size of the video, in the episode's
     aspect ratio and the world's style. It is sent the design of every character and object tagged on the
-    shot and every location tagged on its scene, their descriptions, and the scene's heading and summary and
+    shot and every location tagged on its scene, their names (and descriptions only for those with no image), and the scene's heading and summary and
     the shot's ``Frame:`` text (not its ``Animation:`` text or its dialogue), and told to draw the shot's first
     moment, as its video starts from this frame.
     """

@@ -226,3 +226,10 @@ def test_frame_and_video_prompts_use_their_own_part():
     assert "She walks in." in video and "scared" not in video and "Animation:" not in video
     plain = {"action": "Mara walks in."}
     assert "Mara walks in." in story.frame_description(scene, plain, []) and "Mara walks in." in story.shot_description(scene, plain, [])
+
+
+def test_cast_lines_describe_only_assets_without_an_image():
+    from app.routers.story import _cast_line
+    assets = {"mara": {"name": "mara", "description": "A girl.", "variations": []}}
+    assert _cast_line(assets, "mara", "character", has_image=True) == "mara (character)"
+    assert _cast_line(assets, "mara", "character", has_image=False) == "mara (character): A girl."
