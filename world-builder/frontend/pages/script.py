@@ -34,7 +34,7 @@ from shared.worlds import render_world_switcher
 EDITOR_HEIGHT = 640
 
 #: A shot's text box in Breakdown: about as tall as the tags, length and checklist beside it.
-SHOT_BOX_HEIGHT = 270
+SHOT_BOX_HEIGHT = 250
 
 #: The views, with their icons, in the order the bar shows them.
 VIEWS = {"Write": ":material/edit_note:", "Preview": ":material/article:", "Breakdown": ":material/view_list:"}
