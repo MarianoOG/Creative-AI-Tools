@@ -33,6 +33,9 @@ from shared.worlds import render_world_switcher
 
 EDITOR_HEIGHT = 640
 
+#: A shot's text box in Breakdown: about as tall as the tags, length and checklist beside it.
+SHOT_BOX_HEIGHT = 270
+
 #: The views, with their icons, in the order the bar shows them.
 VIEWS = {"Write": ":material/edit_note:", "Preview": ":material/article:", "Breakdown": ":material/view_list:"}
 
@@ -386,15 +389,15 @@ def render_shot(world: str, episode: str, view: Dict, scene: Dict, shot: Dict, n
                 first, last = block
                 original = "\n".join(view['text'].split("\n")[first:last + 1])
                 key = f"{prefix}_{shot['id']}_text"
+                # Tall enough to fill the card beside the tags and checklist, taller for long shots.
                 st.text_area("Shot text", value=original, key=key, label_visibility='collapsed',
-                             height=max(100, 26 * (last - first + 1) + 40))
+                             height=max(SHOT_BOX_HEIGHT, 26 * (last - first + 1) + 40))
                 changed = st.session_state.get(key, original) != original
-                save_col, note_col = st.columns([1, 3], vertical_alignment='center')
-                save_col.button("Save shot", icon=":material/save:", type="primary" if changed else "secondary",
-                                disabled=not changed, key=f"{key}_save", width='stretch',
-                                on_click=save_shot, args=(world, episode, view, block, key))
+                st.button("Save shot", icon=":material/save:", type="primary" if changed else "secondary",
+                          disabled=not changed, key=f"{key}_save", width='stretch',
+                          on_click=save_shot, args=(world, episode, view, block, key))
                 if changed and shot.get('final_path'):
-                    note_col.caption("Saving flags this shot's frame as out of date.")
+                    st.caption("Saving flags this shot's frame as out of date.")
         with tags_col:
             if not shot['id']:
                 st.caption("Save or reprocess to tag this shot.")
