@@ -7,8 +7,8 @@ references the world does not have) and has Save and Discard. The views:
 - **Write**: the editor, with a narrower cheat sheet of Fountain to copy from.
 - **Preview**: the screenplay as it reads, unsaved edits included.
 - **Breakdown**: one scene at a time (picked at the top): its locations, the
-  characters and objects in it, then each shot's action and dialogue beside its
-  characters, objects, clip length and checklist, as saved.
+  characters and objects in it, then each shot's text (editable, saved one shot
+  at a time) beside its characters, objects, clip length and checklist, as saved.
 
 The app's own notes (ids, tags, lengths) are kept in the file but never shown
 in the editor, so they cannot be deleted by accident. Save asks first, listing
@@ -242,8 +242,8 @@ def render_bar(world: str, episode: str, view: Dict, text: str, preview: Dict) -
             st.rerun()
 
 
-def render_write(world: str, episode: str, view: Dict, checklist: List[str]) -> None:
-    """The editor, with what the checklist says to add and the cheat sheet in a narrower column beside it."""
+def render_write(world: str, episode: str, view: Dict) -> None:
+    """The editor, with the cheat sheet in a narrower column beside it."""
     drafts = st.session_state.drafts
     key = f"editor_{world}_{episode}_{st.session_state.script_revision}"
 
@@ -259,11 +259,7 @@ def render_write(world: str, episode: str, view: Dict, checklist: List[str]) -> 
         st.caption("The changes above and the other views update when you click outside the editor "
                    "(or press Ctrl+Enter).")
     with cheat_col:
-        todo_tab, cheat_tab = st.tabs(["To add", "Cheat sheet"])
-        with todo_tab:
-            render_todo(view, st.session_state[key], checklist)
-        with cheat_tab:
-            render_cheat_sheet()
+        render_cheat_sheet()
 
 
 def render_preview(elements: List[Dict], unsaved: bool) -> None:
@@ -335,40 +331,70 @@ def render_checklist(shot: Dict, checklist: List[str]) -> None:
     right.markdown("  \n".join(lines[half:]))
 
 
-def render_todo(view: Dict, text: str, checklist: List[str]) -> None:
-    """What the checklist says each shot does not mention yet, shot by shot, as of the last save."""
-    shots = [(scene, shot) for scene in view['scenes'] for shot in scene['shots']]
-    if not any(shot['missing'] is not None for _, shot in shots):
-        st.caption("Save to check each shot against the checklist. What it does not mention shows up here.")
-        return
-    todo = [(scene, shot) for scene, shot in shots if shot['missing']]
-    if not todo:
-        st.caption(":material/check: Every checked shot mentions everything on the checklist.")
-        return
-    flat = " ".join(text.split())
-    counts = {item: sum(item in shot['missing'] for _, shot in todo) for item in checklist}
-    common = sorted((item for item in checklist if counts[item]), key=lambda item: -counts[item])[:3]
-    st.caption(f"{plural(sum(counts.values()), 'thing')} to add in {plural(len(todo), 'shot')}, as of the last save. "
-               "Most often missing: " + ", ".join(f"{short(item).lower()} ({counts[item]})" for item in common) + ".")
-    with st.container(height=EDITOR_HEIGHT - 150, border=False):
-        for scene, shot in todo:
-            edited = "" if " ".join(shot['action'].split()) in flat else "  \n:gray[_Edited since; checked again when you save._]"
-            st.markdown(f"**{scene['number']}.{shot['number']}** :gray[{md(excerpt(shot['action'], 60))}]  \n"
-                        + " ".join(f":red-badge[{short(item)}]" for item in checklist if item in shot['missing'])
-                        + edited)
+def shot_blocks(view: Dict) -> Dict[str, tuple]:
+    """Each shot's lines in the script as the editor shows it, by shot id: ``(first, last)``, from its action
+    to just before the next shot or scene heading, blank lines at the end left out."""
+    lines = view['text'].split("\n")
+    starts = []  # (line, shot id or None for a heading)
+    for scene in view['scenes']:
+        starts.append((scene['line'], None))
+        starts += [(shot['line'], shot['id']) for shot in scene['shots']]
+    starts.sort(key=lambda item: item[0])
+    blocks = {}
+    for index, (first, shot_id) in enumerate(starts):
+        if shot_id is None:
+            continue
+        last = (starts[index + 1][0] if index + 1 < len(starts) else len(lines)) - 1
+        while last > first and not lines[last].strip():
+            last -= 1
+        blocks[shot_id] = (first, last)
+    return blocks
 
 
-def render_shot(world: str, episode: str, scene: Dict, shot: Dict, names: Dict, durations: List[int],
-                checklist: List[str], prefix: str) -> None:
-    """One shot: its action and dialogue on the left, what was recognized in it on the right."""
+def save_shot(world: str, episode: str, view: Dict, block: tuple, key: str) -> None:
+    """Put the shot's edited lines back into the script and save it: the shot is tagged and checked again."""
+    first, last = block
+    lines = view['text'].split("\n")
+    edited = st.session_state[key].strip("\n").split("\n")
+    text = "\n".join(lines[:first] + edited + lines[last + 1:])
+    try:
+        result = api.put(f"{episode_url(world, episode)}/text", json={'text': text})
+    except api.ApiError as exc:
+        st.session_state.notice = ('error', f"Could not save the shot: {exc}")
+        return
+    st.session_state.script_revision += 1
+    if result.get('warning'):
+        st.session_state.notice = ('warning', f"Saved, but: {result['warning']}")
+    else:
+        st.toast("Saved the shot and checked it again.", icon=":material/check:")
+
+
+def render_shot(world: str, episode: str, view: Dict, scene: Dict, shot: Dict, names: Dict, durations: List[int],
+                checklist: List[str], prefix: str, blocks: Dict, unsaved: bool) -> None:
+    """One shot: its text, editable, on the left; what was recognized in it and its checklist on the right."""
     with st.container(border=True):
         text_col, tags_col = st.columns([3, 2], gap='medium')
         with text_col:
             st.markdown(f"**Shot {scene['number']}.{shot['number']}**")
-            st.markdown(md(shot['action']))
-            for line in shot['dialogue']:
-                parenthetical = f" _{md(line['parenthetical'])}_" if line.get('parenthetical') else ""
-                st.markdown(f"> **{md(line['cue'])}**{parenthetical}  \n> {md(line['text'])}")
+            block = blocks.get(shot['id'])
+            if block is None or unsaved:
+                st.markdown(md(shot['action']))
+                for line in shot['dialogue']:
+                    parenthetical = f" _{md(line['parenthetical'])}_" if line.get('parenthetical') else ""
+                    st.markdown(f"> **{md(line['cue'])}**{parenthetical}  \n> {md(line['text'])}")
+            else:
+                first, last = block
+                original = "\n".join(view['text'].split("\n")[first:last + 1])
+                key = f"{prefix}_{shot['id']}_text"
+                st.text_area("Shot text", value=original, key=key, label_visibility='collapsed',
+                             height=max(100, 26 * (last - first + 1) + 40))
+                changed = st.session_state.get(key, original) != original
+                save_col, note_col = st.columns([1, 3], vertical_alignment='center')
+                save_col.button("Save shot", icon=":material/save:", type="primary" if changed else "secondary",
+                                disabled=not changed, key=f"{key}_save", width='stretch',
+                                on_click=save_shot, args=(world, episode, view, block, key))
+                if changed and shot.get('final_path'):
+                    note_col.caption("Saving flags this shot's frame as out of date.")
         with tags_col:
             if not shot['id']:
                 st.caption("Save or reprocess to tag this shot.")
@@ -390,7 +416,8 @@ def render_breakdown(world: str, episode: str, view: Dict, durations: List[int],
                      unsaved: bool) -> None:
     """One scene at a time: its locations, everyone and everything in it, then each shot with its tags."""
     if unsaved:
-        st.info("The breakdown shows the saved script. Save to see your edits here.", icon=":material/info:")
+        st.info("The breakdown shows the saved script, and its shots can't be edited here while Write has unsaved "
+                "edits. Save or discard them first.", icon=":material/info:")
     scenes = view['scenes']
     if not scenes:
         st.info("No scenes yet. Start one in **Write** with a heading such as `INT. PLACE - DAY`.")
@@ -414,6 +441,7 @@ def render_breakdown(world: str, episode: str, view: Dict, durations: List[int],
     if scene.get('summary'):
         st.caption(md(scene['summary']))
     names = asset_names(world)
+    blocks = shot_blocks(view)
     prefix = f"tags_{world}_{episode}_{st.session_state.script_revision}"
     loc_col, chars_col, objs_col = st.columns(3, gap='medium')
     with loc_col:
@@ -429,7 +457,7 @@ def render_breakdown(world: str, episode: str, view: Dict, durations: List[int],
     objs_col.markdown(f"**Objects in this scene**  \n{chips(in_scene['objects'])}")
     st.caption("Tags are filled in by the text model when you save. Change them here; your choice then stays.")
     for shot in scene['shots']:
-        render_shot(world, episode, scene, shot, names, durations, checklist, prefix)
+        render_shot(world, episode, view, scene, shot, names, durations, checklist, prefix, blocks, unsaved)
     if not scene['shots']:
         st.caption("No shots in this scene yet: a shot is a paragraph of action under the heading.")
 
@@ -476,7 +504,7 @@ def main() -> None:
         render_breakdown(world, episode, view, options['video']['durations'], options['checklist'],
                          text != view['text'])
     else:
-        render_write(world, episode, view, options['checklist'])
+        render_write(world, episode, view)
 
 
 main()
