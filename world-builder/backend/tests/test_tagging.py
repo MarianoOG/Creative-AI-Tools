@@ -42,7 +42,7 @@ def test_tags_and_checklist(monkeypatch):
     monkeypatch.setattr(tagging, "_post", fake_post(sent))
     result = tagging.tag(WORLD, SCENES)
     assert len(sent) == 7  # one scene; per shot its tags, its frame checks and its animation checks
-    frame_checks = [r for r in sent if "text" in r["state"] and r["state"]["text"].startswith("Close")]
+    frame_checks = [r for r in sent if isinstance(r["state"], dict) and str(r["state"].get("text", "")).startswith("Close")]
     assert len(frame_checks) == 1 and set(frame_checks[0]["questions"]) == {"check_0", "check_1", "check_2", "check_3"}
     assert result["scenes"] == {"s1": ["kitchen"]}
     a, b = result["shots"]["a"], result["shots"]["b"]
@@ -58,7 +58,7 @@ def test_variation_question_only_for_assets_with_several(monkeypatch):
     sent = []
     monkeypatch.setattr(tagging, "_post", fake_post(sent))
     tagging.tag(WORLD, SCENES)
-    shot_questions = sent[1]["questions"]
+    shot_questions = next(r["questions"] for r in sent if "characters_0" in r["questions"])
     assert "characters_0_variation" in shot_questions and "characters_1_variation" not in shot_questions
     assert len(tagging.CHECKLIST) == 8 and tagging.CHECK_GROUPS["Frame"][0] == tagging.CHECKLIST[0]
 
@@ -71,3 +71,12 @@ def test_no_key_fails_clearly(monkeypatch):
         assert "JEV_API_KEY" in str(exc)
     else:
         raise AssertionError("expected an error")
+
+
+def test_in_frame_keeps_only_who_the_frame_shows(monkeypatch):
+    def post(request):
+        return {name: {"type": "noul", "noul": 0.9 if q["instructions"].get("character", {}).get("name") == "mara" else 0.1}
+                for name, q in request["questions"].items()}
+    monkeypatch.setattr(tagging, "_post", post)
+    kept = tagging.in_frame(WORLD, "Mara alone in the door.", {"characters": ["mara:older", "tom"], "objects": ["lantern"]})
+    assert kept == {"characters": ["mara:older"], "objects": []}

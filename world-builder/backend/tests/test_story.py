@@ -215,3 +215,14 @@ def test_the_model_only_adds_tags(world, monkeypatch):
     scene = view["scenes"][0]
     assert scene["locations"] == ["kitchen"]
     assert scene["shots"][0]["characters"] == ["mara", "tom"]
+
+
+def test_frame_and_video_prompts_use_their_own_part():
+    scene = {"heading": "INT. KITCHEN - DAY", "summary": ""}
+    shot = {"action": "Frame: Mara in the door, scared.\nAnimation: She walks in."}
+    frame = story.frame_description(scene, shot, [])
+    video = story.shot_description(scene, shot, [])
+    assert "Mara in the door, scared." in frame and "walks in" not in frame and "Frame:" not in frame
+    assert "She walks in." in video and "scared" not in video and "Animation:" not in video
+    plain = {"action": "Mara walks in."}
+    assert "Mara walks in." in story.frame_description(scene, plain, []) and "Mara walks in." in story.shot_description(scene, plain, [])

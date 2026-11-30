@@ -8,7 +8,8 @@ from fastapi import APIRouter, HTTPException
 from PIL import Image
 from pydantic import BaseModel
 
-from app.assets import library, story, video
+from app.assets import library, story, tagging, video
+from app.assets.fountain import split_action
 from app.assets.generation import (
     ASPECT_RATIOS, FINAL_PROVIDERS, FINAL_QUALITY, FINAL_RESOLUTION, generate_image,
 )
@@ -195,6 +196,21 @@ def _is_panorama(path) -> bool:
         return False
 
 
+def _frame_cast(world: str, shot: Dict) -> Dict:
+    """The shot as its frame sees it: with a ``Frame:`` line, only the tagged characters and objects that line
+    shows (asked of the text model), so no one who only comes in during the animation is drawn. Without one, or
+    if the model cannot be reached, every tag."""
+    parts = split_action(shot["action"])
+    if not parts["marked"] or not parts["frame"]:
+        return shot
+    try:
+        kept = tagging.in_frame(read_world(world), parts["frame"], {"characters": shot["characters"],
+                                                                    "objects": shot["objects"]})
+    except Exception:  # a frame is never blocked by the text model
+        return shot
+    return {**shot, **kept}
+
+
 def _final_references(world: str, scene: Dict, shot: Dict) -> tuple[List, List[str]]:
     """A final frame's references: the design of each asset tagged on the shot, with one label per image."""
     paths, labels = [], []
@@ -227,22 +243,23 @@ def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame
     It uses one of the Runware image models (the GPT ones at medium quality) at 1K, the size of the video, in the episode's
     aspect ratio and the world's style. It is sent the design of every character and object tagged on the
     shot and every location tagged on its scene, their descriptions, and the scene's heading and summary and
-    the shot's ``Frame:`` text as the image, its ``Animation:`` text only as what comes after (not its
-    dialogue), and told to draw the shot's first moment, as its video starts from this frame.
+    the shot's ``Frame:`` text (not its ``Animation:`` text or its dialogue), and told to draw the shot's first
+    moment, as its video starts from this frame.
     """
     body = body or FinalFrame()
     check_world(world)
     view, scene_data, shot_data, _ = _shot(world, episode, shot)
     if not (scene_data["heading"] + scene_data["summary"] + shot_data["action"]).strip():
         raise HTTPException(422, "Describe the shot (or the scene) before generating it.")
-    description = story.frame_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
+    frame_shot = _frame_cast(world, shot_data)
+    description = story.frame_description(scene_data, frame_shot, _cast(world, scene_data, frame_shot))
     style = read_style(world)
     if not style:
         raise HTTPException(422, "This world has no style yet - write one in Manage worlds.")
     provider = body.provider or view["final_provider"]
     if provider not in FINAL_PROVIDERS:
         raise HTTPException(422, f"a final frame's provider must be one of {list(FINAL_PROVIDERS)}")
-    references, labels = _final_references(world, scene_data, shot_data)
+    references, labels = _final_references(world, scene_data, frame_shot)
     if labels:
         description += "\n\nReference images, in order:\n" + "\n".join(
             f"{number}. {label}" for number, label in enumerate(labels, start=1)

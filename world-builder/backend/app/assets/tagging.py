@@ -169,3 +169,24 @@ def tag(world: Dict, scenes: List[Dict]) -> Dict[str, Any]:
         elif kind == "shot":
             result["shots"][key] = _shot_answer(world, shot, merged[key])
     return result
+
+
+def in_frame(world: Dict, frame: str, tagged: Dict[str, List[str]]) -> Dict[str, List[str]]:
+    """Of a shot's tagged ``characters`` and ``objects`` (references), the ones its ``Frame:`` text shows, so
+    a frame is drawn without anyone who only comes in later. Raises if the call fails."""
+    assets = {folder: {asset["name"]: asset for asset in world.get(folder, [])} for folder in ("characters", "objects")}
+    questions, keys = {}, {}
+    for folder, kind in (("characters", "character"), ("objects", "object")):
+        for i, reference in enumerate(tagged.get(folder, [])):
+            asset = assets[folder].get(reference.split(":")[0])
+            if asset is None:
+                continue
+            keys[f"{folder}_{i}"] = (folder, reference)
+            questions[f"{folder}_{i}"] = {"type": "noul", "instructions": {
+                "question": f"Is this {kind} seen in the image the text describes?", kind: _asset(asset)}}
+    kept = {folder: [] for folder in ("characters", "objects")}
+    answers = _post({"state": {"text": frame}, "questions": questions}) if questions else {}
+    for key, (folder, reference) in keys.items():
+        if answers[key]["noul"] >= YES:
+            kept[folder].append(reference)
+    return kept

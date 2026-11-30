@@ -690,16 +690,11 @@ FRAME_MOMENT = ("Draw only the very first moment of this shot, before anything i
 
 
 def frame_description(scene: Dict, shot: Dict, cast: List[str]) -> str:
-    """What a shot's frame should show: its ``Frame:`` text as the image, its ``Animation:`` text only as what
-    comes after (not drawn), with ``cast``. A shot without them is all one text, still drawn at its first moment."""
+    """What a shot's frame should show: only its ``Frame:`` text (the animation is left out, so the image model
+    is not tempted to draw it), with ``cast``. A shot without it is all one text, still drawn at its first moment."""
     parts = fountain.split_action(shot["action"])
-    lines = [scene["heading"], scene["summary"]]
-    if parts["marked"] and parts["frame"]:
-        lines.append(f"The image: {parts['frame']}")
-        if parts["animation"]:
-            lines.append(f"What happens after this image (do not draw it): {parts['animation']}")
-    else:
-        lines.append(shot["action"])
+    # The scene's summary is left out: it tells the whole scene, which pulls the image to later moments.
+    lines = [scene["heading"], parts["frame"] if parts["marked"] and parts["frame"] else shot["action"]]
     lines.append(FRAME_MOMENT)
     if cast:
         lines.append("In this shot:\n" + "\n".join(f"- {line}" for line in cast))
@@ -707,8 +702,11 @@ def frame_description(scene: Dict, shot: Dict, cast: List[str]) -> str:
 
 
 def shot_description(scene: Dict, shot: Dict, cast: List[str]) -> str:
-    """What a shot's frame (and video) should show, with ``cast`` (one line per character, location or object)."""
-    lines = [scene["heading"], scene["summary"], shot["action"]]
+    """What a shot's video should show, with ``cast`` (one line per character, location or object). The video starts
+    from the frame, so a shot with an ``Animation:`` line is described by it alone; one without, by its whole text."""
+    parts = fountain.split_action(shot["action"])
+    motion = parts["animation"] if parts["marked"] and parts["animation"] else shot["action"]
+    lines = [scene["heading"], motion]  # the summary tells the whole scene, not this shot
     if cast:
         lines.append("In this shot:\n" + "\n".join(f"- {line}" for line in cast))
     return "\n".join(line for line in lines if line.strip())
