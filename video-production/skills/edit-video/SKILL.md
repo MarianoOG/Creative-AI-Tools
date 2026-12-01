@@ -14,6 +14,7 @@ Read the file each step names, in this skill's folder:
 | `rough-cut.md` | Raw talking-head or course footage: transcribe, cut, order by story, first draft `.mlt` |
 | `formats.md` | Long-form and short-form specs, subtitles, safe areas, export settings |
 | `sources.md` | HTML/canvas animations, several versions with the same audio, AI clips shorter than their slot |
+| `sound-design.md` | Shots of one scene that each bring their own ambience: layer room tone, foley and effects so they sound like one place |
 | `mlt-gotchas.md` | Verified Shotcut/MLT details. Read before writing or editing any `.mlt` |
 
 ## Ground rules
@@ -59,6 +60,8 @@ Shotcut projects use absolute paths. After moving anything, rewrite the paths in
    - `V2`: subtitles, only when burned in
    - `V3`: optional titles, chapter cards and labels
    - `A1`: narration or music
+
+   When shots of one scene each bring their own ambience, build the audio layers per `sound-design.md`.
 
    For a long-form video, export the `.srt` from the final cut, not from the raw transcript.
 5. **A short-form project:** reframe per shot toward the subject, picked from the contact sheet rather than centred by default, and burn in the subtitles.
