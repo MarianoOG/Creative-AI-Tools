@@ -14,7 +14,7 @@ from app.assets.generation import (
 )
 from app.assets.prompt_manager import ASSET_DIRS
 from app.assets.worlds import read_style, read_world
-from app.routers.common import call, check_world, provider_errors
+from app.routers.common import call, check_world, provider_errors, rendering
 
 router = APIRouter(prefix="/worlds/{world}/episodes", tags=["story"])
 
@@ -243,7 +243,7 @@ def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame
     description = story.frame_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
     style = read_style(world)
     if not style:
-        raise HTTPException(422, "This world has no style yet - write one in Manage worlds.")
+        raise HTTPException(422, "This world has no style yet - write one in World settings (the gear beside the world picker).")
     provider = body.provider or view["final_provider"]
     if provider not in FINAL_PROVIDERS:
         raise HTTPException(422, f"a final frame's provider must be one of {list(FINAL_PROVIDERS)}")
@@ -253,7 +253,7 @@ def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame
             f"{number}. {label}" for number, label in enumerate(labels, start=1)
         )
 
-    with provider_errors(provider):
+    with rendering([(world, episode, shot, "final")], "This shot's frame"), provider_errors(provider):
         path = generate_image(
             world,
             "final",
@@ -292,12 +292,12 @@ def generate_shot_video(world: str, episode: str, shot: str, body: Optional[Shot
     description = story.shot_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
     style = read_style(world)
     if not style:
-        raise HTTPException(422, "This world has no style yet - write one in Manage worlds.")
+        raise HTTPException(422, "This world has no style yet - write one in World settings (the gear beside the world picker).")
     directory = story.episode_dir(world, episode)
     end_frame = None
     if shot_data["end_on_next"] and following and following["final_path"]:
         end_frame = directory / following["final"]
-    with provider_errors("runware"):
+    with rendering([(world, episode, shot, "video")], "This shot's video"), provider_errors("runware"):
         path = video.generate_video(
             world, f"{shot}-video", description, style, directory / shot_data["final"], story.shots_dir(world, episode),
             duration=shot_data["duration"], end_frame=end_frame, model=model,

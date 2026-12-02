@@ -63,11 +63,6 @@ def plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'s' if count != 1 else ''}"
 
 
-def back_to_world_button() -> None:
-    if st.button("Back to the world", icon=":material/arrow_back:"):
-        st.switch_page("pages/world.py")
-
-
 def open_asset(asset_type: str, name: str) -> None:
     st.session_state.current_asset = (asset_type, name)
     st.switch_page("pages/asset.py")
@@ -76,3 +71,10 @@ def open_asset(asset_type: str, name: str) -> None:
 def open_script(episode: str) -> None:
     st.session_state.current_episode = episode
     st.switch_page("pages/script.py")
+
+
+def usage_line(used: Dict, unit: str) -> str:
+    """``Tagged on 3 shots in The Lost Lantern and Pilot.``, or empty when it is not used anywhere."""
+    if not used or not used.get('count'):
+        return ""
+    return f"Tagged on {plural(used['count'], unit)} in {' and '.join(used['episodes'])}; the tags are removed too."

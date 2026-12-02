@@ -27,16 +27,16 @@ first one made, until another is picked):
   models and FLUX 3 Klein; 21:9 with Nano Banana and FLUX 3 Image, which have no 3:1), drawn from the description,
   with its details spread across the full width so a final frame can be framed
   on any part of it. Its other variations are named and described freely
-  (night, after the storm...), drawn from that first image as the same empty
-  place, and stay panoramas. A final frame is told a location reference is a
+  (night, after the storm...), drawn from the preferred image (the star) as the
+  same empty place, and stay panoramas, so any of them can be deleted. A final frame is told a location reference is a
   panorama and to frame the shot on the part that fits.
-- Locations made before panoramas keep their first variation (`establishing`)
-  as their base, and old views (`reverse`, `detail`) keep working in frames.
-  Regenerating the base renders it as a panorama, and regenerating all renders
-  the base first and the rest from it, so one "Regenerate all" converts a location.
+- Locations made before panoramas keep their first variation (`establishing`),
+  and old views (`reverse`, `detail`) keep working in frames. Regenerating the
+  preferred one renders it as a panorama, and regenerating all renders it first
+  and the rest from it, so one "Regenerate all" converts a location.
 
-Any variation can be regenerated, or all of them at once (the preferred image,
-or a location's base panorama, first), from the asset's current description and the
+Any variation can be regenerated, or all of them at once (the preferred image
+first), from the asset's current description and the
 reference images it was made with.
 
 - `prompt_manager.py`: prompt text (style presets, framing per type, location camera, reference clauses). No I/O.
@@ -183,8 +183,12 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
   editing it in another app) and fills in missing ids, tags and checklists.
 - **Stale**: `final_hash` is the shot's fingerprint (scene heading, summary
   and locations, the shot's action and tags; not dialogue) when its frame was
-  made; a different one now means the frame is out of date. A video is out of
-  date when it was made from another frame or before the shot or its length changed.
+  made, and `final_ratio` the episode's aspect ratio then; a different one of
+  either now means the frame is out of date. A video is out of date when it was
+  made from another frame, or before the shot, its length, its "end on the next
+  frame" setting or that next frame changed. Renaming or deleting an asset
+  rewrites the tags in every script (a renamed character's dialogue cues too)
+  without making frames or videos stale: the asset is the same one.
 - **Unlinked**: a shot's entry stays in `episode.json` when the shot leaves the
   script, so restoring an older version (`POST .../versions/restore`) links its files again.
 - **Older episodes** (a `script.json` and scene folders) are converted on their
@@ -198,7 +202,9 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
 changes its description or picks its preferred variation. `POST
 /assets/variations` (any asset; a location's first is its panorama), `POST /assets/regenerate` and
 `POST /worlds/{world}/episodes/{episode}/shots/{shot}/generate`
-wait for the render and return the result. Each image is rendered by one
+wait for the render and return the result. A render that is already running
+(the same variation, or the same shot's frame or video) is refused with 409, so a
+second click never pays twice. Each image is rendered by one
 `provider` (`gpt-image-sunburst`, `gpt-image-flare`, `nano-banana`, `flux-3` or `flux-3-klein`).
 
 - **style**: always the world's style; generation is refused while it is

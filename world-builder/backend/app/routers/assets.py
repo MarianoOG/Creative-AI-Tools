@@ -5,14 +5,16 @@ characters and objects landscape, locations as one wide 3:1 panorama. A
 variation is rendered from the asset's preferred image (the design to keep) once
 there is one. A location's first image is its ``panorama`` of the whole place,
 drawn from the description; its other variations (night, after the storm...) are
-named and described freely, drawn from that first image, and stay panoramas.
-Locations made before panoramas keep their first image (``establishing``) as
-their base until it is regenerated, which renders it as a panorama. Nothing here
-removes a file.
+named and described freely, drawn from its preferred image like any asset's, and
+stay panoramas, so any one of them can be deleted. Locations made before
+panoramas keep their first image (``establishing``) until it is regenerated, which
+renders it as a panorama. Nothing here removes a file.
 """
 
 from __future__ import annotations
 
+import shutil
+import tempfile
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -31,7 +33,7 @@ from app.assets.prompt_manager import (
 )
 from app.assets.tagging import CHECK_GROUPS, CHECKLIST, NEEDS_CHARACTERS, TEXT_MODEL
 from app.assets.worlds import DEFAULT_WORLD, read_style, slugify, world_dir
-from app.routers.common import call, check_world, provider_errors
+from app.routers.common import call, check_world, provider_errors, rendering
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -81,11 +83,6 @@ def check_provider(provider: str) -> str:
     return provider
 
 
-def _base(asset: Dict) -> Optional[str]:
-    """A location's base image, the one its other variations are drawn from: its first variation."""
-    return asset["variations"][0]["name"] if asset["variations"] else None
-
-
 def _asset(world: str, asset_type: str, name: str) -> Dict:
     asset = library.get_asset(world, asset_type, name)
     if asset is None:
@@ -93,10 +90,8 @@ def _asset(world: str, asset_type: str, name: str) -> Dict:
     return asset
 
 
-def _keep_uploads(world: str, label: str, uploads: List[UploadFile]) -> List[Path]:
-    """Save uploaded references in the world's ``references/`` folder, so a regenerate can use them again."""
-    directory = library.references_dir(world)
-    directory.mkdir(parents=True, exist_ok=True)
+def _stage_uploads(directory: Path, label: str, uploads: List[UploadFile]) -> List[Path]:
+    """Write uploaded references into ``directory`` (a temporary folder): they are only kept if the render works."""
     paths = []
     for index, upload in enumerate(uploads):
         # Keep the extension: the data URI sent to Runware takes its image type from it.
@@ -107,16 +102,26 @@ def _keep_uploads(world: str, label: str, uploads: List[UploadFile]) -> List[Pat
     return paths
 
 
+def _keep_references(world: str, paths: List[Path]) -> List[Path]:
+    """Move references staged for a render that worked into the world's ``references/`` folder,
+    so a regenerate can use them again. Ones already there stay where they are."""
+    directory = library.references_dir(world)
+    directory.mkdir(parents=True, exist_ok=True)
+    kept = []
+    for path in paths:
+        if path.parent != directory:
+            path = Path(shutil.move(str(path), directory / path.name))
+        kept.append(path)
+    return kept
+
+
 def _anchor(world: str, asset_type: str, asset: Dict, variation: str) -> Optional[Path]:
-    """The image a variation is drawn from: a location's base panorama, or the preferred image. Never itself."""
-    if asset_type == "location":
-        candidates = [_base(asset)] if variation != _base(asset) else []
-    else:
-        candidates = [asset["preferred"]]
-    for name in candidates:
-        source = library.variation_named(asset, name)
-        if source and name != variation and (path := library.image_path(world, asset_type, source)).is_file():
-            return path
+    """The image a variation is drawn from: the asset's preferred image (for a location, a panorama like every
+    one of its variations). Never itself: the preferred image is drawn from the description."""
+    name = asset["preferred"]
+    source = library.variation_named(asset, name)
+    if source and name != variation and (path := library.image_path(world, asset_type, source)).is_file():
+        return path
     return None
 
 
@@ -128,7 +133,7 @@ def _render(world: str, asset_type: str, asset: Dict, variation: str, change: st
     anchor = _anchor(world, asset_type, asset, variation)
     options: Dict = {"aspect_ratio": "panorama"} if asset_type == "location" else {}
     if asset_type == "location" and not anchor:
-        # The base panorama (or a variation whose base image is gone): drawn from the description.
+        # The preferred panorama itself (or one whose preferred image is gone): drawn from the description.
         description = f"{subject}\n\n{change}".strip()
         references, clause = uploads, "location"
     elif asset_type == "location":
@@ -158,6 +163,7 @@ def _render_and_save(world: str, asset_type: str, name: str, variation: str, cha
                      uploads: List[Path]) -> Dict:
     asset = _asset(world, asset_type, name)
     path = _render(world, asset_type, asset, variation, change, provider, uploads)
+    uploads = _keep_references(world, uploads)
     entry = {
         "name": variation, "description": change, "provider": provider,
         "image": path.name, "references": [p.name for p in uploads],
@@ -222,9 +228,17 @@ def options() -> Dict:
 
 @router.get("")
 def get_assets(world: str, asset_type: Optional[str] = None) -> Dict:
-    """One world's characters, objects and locations, in ``world.json`` order, each with its variations."""
+    """One world's characters, objects and locations, in ``world.json`` order, each with its variations, and where
+    each is used (``used_in``: how many shots, or scenes for a location, and in which episodes)."""
     _check(world, asset_type or "character")
-    return {"assets": call(library.list_assets, world, asset_type)}
+    assets = call(library.list_assets, world, asset_type)
+    used = story.usage(world)
+    for asset in assets:
+        tags = used[ASSET_DIRS[asset["asset_type"]]]
+        asset["used_in"] = tags.get(asset["name"], {"count": 0, "episodes": []})
+        for variation in asset["variations"]:
+            variation["used_in"] = tags.get(variation["ref"], {"count": 0, "episodes": []})
+    return {"assets": assets}
 
 
 @router.post("", status_code=201)
@@ -258,12 +272,15 @@ def edit(body: AssetEdit) -> Dict:
 
 @router.delete("", status_code=204)
 def remove(world: str, asset_type: str, name: str, variation: Optional[str] = None) -> None:
-    """Drop an asset (or one of its variations) from ``world.json``. Its image files stay in the data folder."""
+    """Drop an asset (or one of its variations) from ``world.json``, and its tags from every script (a variation's
+    tags fall back to the asset's preferred image). Its image files stay in the data folder."""
     _check(world, asset_type)
     if variation:
         call(library.remove_variation, world, asset_type, name, variation)
     else:
         call(library.remove_asset, world, asset_type, name)
+    # The scripts stop naming it (restore an older version to get the tags back).
+    story.remove_references(world, ASSET_DIRS[asset_type], name, variation)
 
 
 @router.post("/variations")
@@ -294,19 +311,23 @@ def add_variation(
         slug = slugify(variation)
     if not slug:
         raise HTTPException(422, "Give the variation a name.")
-    if library.variation_named(asset, slug) is not None:
-        raise HTTPException(409, f"{name!r} already has a variation called {slug!r}.")
     if asset_type == "location" and asset["variations"] and not description.strip():
         raise HTTPException(422, "Describe what is different in this variation of the location.")
-    references = _keep_uploads(world, f"{name}-{slug}", uploads)
-    return {"asset": _render_and_save(world, asset_type, name, slug, description.strip(), provider, references)}
+    # Held from the duplicate check until the render is saved, so two clicks never pay twice.
+    with rendering([(world, asset_type, name, slug)], f"{name!r}'s {slug!r} variation"):
+        if library.variation_named(_asset(world, asset_type, name), slug) is not None:
+            raise HTTPException(409, f"{name!r} already has a variation called {slug!r}.")
+        with tempfile.TemporaryDirectory() as staging:
+            references = _stage_uploads(Path(staging), f"{name}-{slug}", uploads)
+            return {"asset": _render_and_save(world, asset_type, name, slug, description.strip(), provider,
+                                              references)}
 
 
 @router.post("/regenerate")
 def regenerate(body: Regenerate) -> Dict:
     """Re-render one variation, or all of them, from the asset's current description and their saved references.
 
-    "All" renders the preferred image (or a location's base panorama)
+    "All" renders the preferred image
     first, so the others, rendered in parallel after it, are drawn from its new render.
     Each variation points at its new image; the old file stays on disk.
     """
@@ -319,10 +340,12 @@ def regenerate(body: Regenerate) -> Dict:
             raise HTTPException(404, f"{body.name!r} has no variation called {body.variation!r}")
         names = [body.variation]
     else:
-        first = _base(asset) if body.asset_type == "location" else asset["preferred"]
+        first = asset["preferred"]
         names = sorted((v["name"] for v in asset["variations"]), key=lambda n: n != first)
         if not names:
             raise HTTPException(409, f"{body.name!r} has no variations yet.")
     variations = [library.variation_named(asset, variation_name) for variation_name in names]
     jobs = [(v["name"], v["description"], library.reference_files(body.world, v)) for v in variations]
-    return _render_many(body.world, body.asset_type, body.name, jobs, provider, anchor=first)
+    keys = [(body.world, body.asset_type, body.name, n) for n in names]
+    with rendering(keys, f"A variation of {body.name!r}"):
+        return _render_many(body.world, body.asset_type, body.name, jobs, provider, anchor=first)

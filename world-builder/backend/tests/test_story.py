@@ -52,7 +52,8 @@ def test_new_episode_starts_from_the_template(world):
     view = story.read_episode(world, episode)
     assert view["title"] == "Pilot" and view["synopsis"] == "A start." and view["aspect_ratio"] == "portrait"
     assert view["scenes"][0]["heading"] == "INT. PLACE - TIME OF DAY"
-    assert view["needs_ids"]  # nothing has been saved yet
+    # Every scene and shot has its id from the start, and the template itself raises no problem.
+    assert not view["needs_ids"] and not view["problems"]
 
 
 def test_save_tags_checks_and_keeps_ids(world, calls):

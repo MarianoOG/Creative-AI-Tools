@@ -58,7 +58,8 @@ VERSIONS_DIR = ".versions"
 #: Note key -> the world folder its names refer to.
 TAG_FOLDERS = {"loc": "locations", "chars": "characters", "objs": "objects"}
 
-#: A new episode starts with this, so the syntax is in front of the writer. Placeholders only: no story.
+#: A new episode starts with this, so the syntax is in front of the writer. Placeholders only: no story, and
+#: no character name, which the world check would flag (dialogue is explained in a note instead).
 TEMPLATE_BODY = """INT. PLACE - TIME OF DAY
 
 = One line on what this scene is about.
@@ -66,9 +67,7 @@ TEMPLATE_BODY = """INT. PLACE - TIME OF DAY
 Frame: How wide or close, from which angle, who or what we see and how they feel, at the very start of the shot.
 Animation: What happens next: how the characters move, how the camera moves, what we hear.
 
-CHARACTER NAME
-(how they say it)
-What they say.
+[[Dialogue goes right under its shot: the character's name in capitals on one line, what they say on the next.]]
 
 Frame: The next shot's first image.
 Animation: What moves in it.
@@ -182,8 +181,18 @@ def fingerprint(scene: Dict, shot: Dict) -> str:
     return hashlib.sha1(json.dumps(data).encode()).hexdigest()[:16]
 
 
-def video_fingerprint(scene: Dict, shot: Dict) -> str:
-    return hashlib.sha1(f"{fingerprint(scene, shot)}:{shot['duration']}".encode()).hexdigest()[:16]
+def video_fingerprint(scene: Dict, shot: Dict, end_frame: Optional[str] = None) -> str:
+    """What a shot's video is made from besides its frame: the shot, its length and, when it ends on the next
+    shot's frame, that frame's file (so turning "end on next" on or off, or a new next frame, makes it stale)."""
+    data = f"{fingerprint(scene, shot)}:{shot['duration']}" + (f":{end_frame}" if end_frame else "")
+    return hashlib.sha1(data.encode()).hexdigest()[:16]
+
+
+def end_frame(shot: Dict, following: Optional[Dict]) -> Optional[str]:
+    """The next shot's frame file a video ends on, or ``None`` when it does not end on one."""
+    if shot.get("end_on_next") and following and following.get("final_path"):
+        return following["final"]
+    return None
 
 
 def _text_hash(shot: Dict) -> str:
@@ -254,10 +263,12 @@ def _view(world: str, episode: str, text: str, meta: Dict) -> Dict:
             }
             check = files.get("check") or {}
             shot["missing"] = check.get("missing") if check.get("hash") == _text_hash(raw_shot) else None
-            shot["final_stale"] = bool(shot["final_path"]) and files.get("final_hash") != fingerprint(scene, shot)
-            shot["video_stale"] = bool(shot["video_path"]) and (
-                files.get("video_final") != files.get("final") or files.get("video_hash") != video_fingerprint(scene, shot)
+            # A frame is stale when its shot changed, or when it was rendered at another aspect ratio.
+            shot["final_stale"] = bool(shot["final_path"]) and (
+                files.get("final_hash") != fingerprint(scene, shot)
+                or files.get("final_ratio", meta["aspect_ratio"]) != meta["aspect_ratio"]
             )
+            shot["_files"] = files
             for key, field in (("chars", "characters"), ("objs", "objects")):
                 for name in shot[field]:
                     if name.split(":")[0] not in known[key]:
@@ -268,6 +279,14 @@ def _view(world: str, episode: str, text: str, meta: Dict) -> Dict:
                     problems.append({"line": raw_shot["end"], "message": f"{line['cue']} speaks but is not a "
                                      "character in this world."})
             scene["shots"].append(shot)
+        # A video's staleness depends on the next shot's frame when it ends on it, so it is worked out last.
+        for position, shot in enumerate(scene["shots"]):
+            files = shot.pop("_files")
+            following = scene["shots"][position + 1] if position + 1 < len(scene["shots"]) else None
+            shot["video_stale"] = bool(shot["video_path"]) and (
+                files.get("video_final") != files.get("final")
+                or files.get("video_hash") != video_fingerprint(scene, shot, end_frame(shot, following))
+            )
         scenes.append(scene)
     needs_ids = sum(1 for scene in scenes if not scene["id"]) + sum(
         1 for scene in scenes for shot in scene["shots"] if not shot["id"]
@@ -583,13 +602,14 @@ def set_shot_file(world: str, episode: str, shot_id: str, field: str, path: Path
     The previous file stays on disk."""
     with _lock:
         text, meta = _read(world, episode)
-        scene, shot, _ = find_shot(_view(world, episode, text, meta), shot_id)
+        scene, shot, following = find_shot(_view(world, episode, text, meta), shot_id)
         entry = meta["shots"].setdefault(shot_id, {})
         entry[field] = path.relative_to(episode_dir(world, episode)).as_posix()
         if field == "final":
             entry["final_hash"] = fingerprint(scene, shot)
+            entry["final_ratio"] = meta["aspect_ratio"]
         else:
-            entry["video_hash"] = video_fingerprint(scene, shot)
+            entry["video_hash"] = video_fingerprint(scene, shot, end_frame(shot, following))
             entry["video_final"] = entry.get("final")
         if final_provider:
             meta["final_provider"] = final_provider
@@ -644,10 +664,18 @@ def create_episode(world: str, title: str, synopsis: str = "", aspect_ratio: str
     """A new episode named after its title, starting from :data:`TEMPLATE_BODY`."""
     directory = new_child_dir(episodes_dir(world), title, "episode")
     directory.mkdir(parents=True)
-    (directory / SCRIPT_FILE).write_text(_title_page(title, synopsis) + TEMPLATE_BODY)
+    (directory / SCRIPT_FILE).write_text(_with_ids(_title_page(title, synopsis) + TEMPLATE_BODY))
     _write_meta(world, directory.name, {"aspect_ratio": aspect_ratio,
                                         "created": datetime.now(timezone.utc).isoformat()})
     return directory.name
+
+
+def _with_ids(text: str) -> str:
+    """``text`` with an id on every scene and shot (and no tags), so a new episode does not ask to be reprocessed."""
+    parsed = fountain.parse(text)
+    taken: set = set()
+    return fountain.annotate(text, [{"id": _new_id(taken)} for _ in parsed["scenes"]],
+                             [[{"id": _new_id(taken)} for _ in scene["shots"]] for scene in parsed["scenes"]])
 
 
 def delete_episode(world: str, episode: str) -> None:
@@ -655,20 +683,105 @@ def delete_episode(world: str, episode: str) -> None:
     move_to_deleted(existing_dir(episode_dir(world, episode), "episode"))
 
 
-def rename_references(world: str, folder: str, old: str, new: str) -> None:
-    """Point every tag naming asset ``old`` (``old`` and ``old:variation``) in one ``folder`` at ``new``."""
+def _rename_cues(text: str, old: str, new: str) -> str:
+    """Rename every dialogue cue naming character ``old`` to ``new`` (``OLD CRAB (V.O.)`` -> ``CRAB BOSS (V.O.)``)."""
+    lines = text.split("\n")
+    spoken = new.replace("_", " ").upper()
+    for index, line in enumerate(lines):
+        before = lines[index - 1] if index else ""
+        after = lines[index + 1] if index + 1 < len(lines) else ""
+        if (not before.strip() and after.strip() and fountain._is_cue(line.strip())
+                and fountain.cue_name(line.strip()) == old):
+            name = fountain._name_part(line.lstrip("@")).strip()
+            lines[index] = line.replace(name, spoken, 1)
+    return "\n".join(lines)
+
+
+def _rewrite_tags(world: str, folder: str, change: Callable[[str], Optional[str]],
+                  cues: Optional[tuple] = None) -> None:
+    """Apply ``change`` to every tag in one world ``folder`` in every episode (``None`` drops the tag), and rename
+    the dialogue cues ``cues = (old, new)``. A frame, video or checklist that was current before stays current:
+    the asset is the same one, only its name or its tags changed."""
     key = next(key for key, name in TAG_FOLDERS.items() if name == folder)
-
-    def rename(note: Dict) -> None:
-        if key in note:
-            note[key] = [new + ref[len(old):] if ref == old or ref.startswith(f"{old}:") else ref for ref in note[key]]
-
     for episode in list_episodes(world):
         with _lock:
-            def change(scene_notes: List[Dict], shot_notes: List[List[Dict]]) -> None:
-                for note in scene_notes + [note for notes in shot_notes for note in notes]:
-                    rename(note)
-            _edit_notes(world, episode, change)
+            text, meta = _read(world, episode)
+            before = _view(world, episode, text, meta)
+            old_parsed = fountain.parse(text)
+            current = {shot["id"]: (not shot["final_stale"], not shot["video_stale"])
+                       for scene in before["scenes"] for shot in scene["shots"] if shot["id"]}
+            checked = {raw["note"].get("id") for scene in old_parsed["scenes"] for raw in scene["shots"]
+                       if (meta["shots"].get(raw["note"].get("id"), {}).get("check") or {}).get("hash")
+                       == _text_hash(raw)}
+            scene_notes = [dict(scene["note"]) for scene in old_parsed["scenes"]]
+            shot_notes = [[dict(shot["note"]) for shot in scene["shots"]] for scene in old_parsed["scenes"]]
+            for note in scene_notes + [note for notes in shot_notes for note in notes]:
+                if key in note:
+                    note[key] = list(dict.fromkeys(new for ref in note[key] if (new := change(ref))))
+            clean = fountain.strip_notes(text)
+            renamed = _rename_cues(clean, *cues) if cues else clean
+            new_text = fountain.annotate(renamed, scene_notes, shot_notes)
+            if new_text == text:
+                continue
+            _write_text(world, episode, new_text, keep_version=renamed != clean)
+            after = _view(world, episode, new_text, meta)
+            for scene in after["scenes"]:
+                for position, shot in enumerate(scene["shots"]):
+                    entry = meta["shots"].get(shot["id"])
+                    if entry is None or shot["id"] not in current:
+                        continue
+                    final_ok, video_ok = current[shot["id"]]
+                    following = scene["shots"][position + 1] if position + 1 < len(scene["shots"]) else None
+                    if final_ok and shot["final_path"]:
+                        entry["final_hash"] = fingerprint(scene, shot)
+                    if video_ok and shot["video_path"]:
+                        entry["video_hash"] = video_fingerprint(scene, shot, end_frame(shot, following))
+            for scene in fountain.parse(new_text)["scenes"]:
+                for raw in scene["shots"]:
+                    entry = meta["shots"].get(raw["note"].get("id"))
+                    if entry and raw["note"].get("id") in checked:
+                        entry["check"]["hash"] = _text_hash(raw)
+            _write_meta(world, episode, meta)
+
+
+def rename_references(world: str, folder: str, old: str, new: str) -> None:
+    """Point every tag naming asset ``old`` (``old`` and ``old:variation``) in one ``folder`` at ``new``, and rename a
+    character's dialogue cues with it."""
+    _rewrite_tags(world, folder, lambda ref: new + ref[len(old):] if ref == old or ref.startswith(f"{old}:") else ref,
+                  cues=(old, new) if folder == "characters" else None)
+
+
+def remove_references(world: str, folder: str, name: str, variation: Optional[str] = None) -> None:
+    """Drop the tags naming a deleted asset. A deleted variation's tags fall back to the asset's preferred image."""
+    if variation:
+        _rewrite_tags(world, folder, lambda ref: name if ref == f"{name}:{variation}" else ref)
+    else:
+        _rewrite_tags(world, folder, lambda ref: None if ref == name or ref.startswith(f"{name}:") else ref)
+
+
+def usage(world: str) -> Dict[str, Dict[str, Dict[str, Any]]]:
+    """Where each asset and variation is tagged: folder -> reference -> ``{"count", "episodes"}``. A bare name counts
+    every tag of the asset (any variation); ``name:variation`` only the tags naming that variation. Characters and
+    objects are counted in shots, locations in scenes."""
+    found: Dict[str, Dict[str, Dict[str, Any]]] = {folder: {} for folder in TAG_FOLDERS.values()}
+
+    def add(folder: str, ref: str, title: str) -> None:
+        for key in {ref.split(":")[0], ref}:
+            entry = found[folder].setdefault(key, {"count": 0, "episodes": []})
+            entry["count"] += 1
+            if title not in entry["episodes"]:
+                entry["episodes"].append(title)
+
+    for episode in list_episodes(world):
+        view = read_episode(world, episode)
+        for scene in view["scenes"]:
+            for ref in scene["locations"]:
+                add("locations", ref, view["title"])
+            for shot in scene["shots"]:
+                for folder in ("characters", "objects"):
+                    for ref in shot[folder]:
+                        add(folder, ref, view["title"])
+    return found
 
 
 # --- prompts ---------------------------------------------------------------------
@@ -771,13 +884,15 @@ def _migrate(directory: Path) -> None:
     for raw_scene, (_, shots) in zip(parsed["scenes"], plan):
         scene = {"heading": raw_scene["heading"], "summary": raw_scene["summary"],
                  "locations": raw_scene["note"].get("loc", [])}
-        for raw_shot, (note, files) in zip(raw_scene["shots"], shots):
+        for position, (raw_shot, (note, files)) in enumerate(zip(raw_scene["shots"], shots)):
             shot = {"action": raw_shot["action"], "characters": note["chars"], "objects": note["objs"],
-                    "duration": int(note["dur"] or DEFAULT_DURATION)}
+                    "duration": int(note["dur"] or DEFAULT_DURATION), "end_on_next": files["end_on_next"]}
             if files.get("final"):
                 files["final_hash"] = fingerprint(scene, shot)
             if files.get("video"):
-                files["video_hash"] = video_fingerprint(scene, shot)
+                following = shots[position + 1][1] if position + 1 < len(shots) else {}
+                following = {"final": following.get("final"), "final_path": following.get("final")}
+                files["video_hash"] = video_fingerprint(scene, shot, end_frame(shot, following))
                 final, video = directory / files.get("final", "-"), directory / files["video"]
                 newer = final.is_file() and video.stat().st_mtime >= final.stat().st_mtime
                 files["video_final"] = files.get("final") if newer else None

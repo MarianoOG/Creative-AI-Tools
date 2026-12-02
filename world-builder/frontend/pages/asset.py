@@ -13,7 +13,7 @@ import streamlit as st
 
 import api
 from shared.state import notify, select_world, show_notice
-from shared.ui import grid, show_errors
+from shared.ui import grid, show_errors, usage_line
 from shared.worlds import model_select, render_world_switcher
 
 UPLOAD_TYPES = ["png", "jpg", "jpeg", "webp"]
@@ -99,7 +99,11 @@ def render_variation(asset: Dict, variation: Dict, provider: str) -> None:
             result = api.post("/assets/regenerate", json=body(asset, variation=variation['name'], provider=provider))
             finish(result, f"Regenerated **{variation['name']}**.")
     with delete_col.popover(":material/delete:", width='stretch', help="Delete"):
-        st.caption("Removes it from the asset. The image file stays in the data folder.")
+        unit = "scene" if asset['asset_type'] == 'location' else "shot"
+        tagged = usage_line(variation.get('used_in'), unit).replace("the tags are removed too",
+                                                                    "they use the preferred image instead")
+        st.caption(" ".join(part for part in ("Removes it from the asset.", tagged,
+                                               "The image file stays in the data folder.") if part))
         if st.button("Delete variation", icon=":material/delete:", key=f"delete_{key}"):
             api.delete("/assets", **body(asset, variation=variation['name']))
             notify('success', f"Removed **{variation['name']}**.")
@@ -128,13 +132,13 @@ def render_new_variation(asset: Dict, options: Dict, provider: str) -> None:
     st.subheader("Panorama" if panorama else "New variation")
     if panorama:
         st.caption("One wide 3:1 panorama of the whole place, drawn from the description. It becomes the preferred "
-                   "image, every other variation is drawn from it, and final frames crop whatever angle a shot needs.")
+                   "image, new variations are drawn from the preferred one, and final frames crop whatever angle a "
+                   "shot needs.")
         name, change = "panorama", ""
     else:
         if asset['variations']:
-            source = asset['variations'][0]['name'] if location else asset['preferred']
-            st.caption(f"Drawn from the {'base panorama' if location else 'preferred image'} "
-                       f"(**{source}**), changed as described.")
+            st.caption(f"Drawn from the preferred {'panorama' if location else 'image'} "
+                       f"(**{asset['preferred']}**), changed as described.")
         else:
             st.caption("The first variation is drawn from the description, and becomes the preferred one.")
         name = st.text_input("Variation name", placeholder="night" if location else "older", key=f"variation_name_{key}")

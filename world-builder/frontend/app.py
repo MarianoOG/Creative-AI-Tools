@@ -89,6 +89,14 @@ st.html(
         padding: 0.5rem 0;
         border-bottom: 1px solid #2c2c30;  /* border (grey-700) */
     }
+    /* New world and the settings gear above the world picker: the label on one line, both buttons as tall */
+    .st-key-world_actions button {
+        height: 2.5rem;
+        white-space: nowrap;
+    }
+    .st-key-world_actions button p {
+        white-space: nowrap;
+    }
     </style>
     """
 )
@@ -102,9 +110,6 @@ pages = {
         st.Page("pages/script.py", title="Script", icon=":material/description:"),
         st.Page("pages/storyboard.py", title="Storyboard", icon=":material/movie:"),
         st.Page("pages/video.py", title="Video", icon=":material/videocam:"),
-    ],
-    "Settings": [
-        st.Page("pages/worlds.py", title="Manage worlds", icon=":material/settings:"),
     ],
 }
 
