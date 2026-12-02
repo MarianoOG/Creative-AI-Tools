@@ -27,7 +27,7 @@ def _create_world() -> None:
 
 def render_new_world() -> None:
     """The New popover every page's world picker has: a name and the preset its style starts from."""
-    with st.popover("", icon=":material/add:", help="New world", width='stretch'):
+    with st.popover("New world", icon=":material/add:", width='stretch'):
         name = st.text_input("Name", placeholder="night_market", key="new_world_name",
                              help="Spaces and punctuation become underscores.")
         presets = api.options()['styles']
@@ -90,11 +90,15 @@ def render_world_switcher() -> Tuple[str, Dict]:
         current = st.session_state.current_world = fallback if fallback in worlds else worlds[0]
 
     with st.sidebar:
-        pick_col, new_col, settings_col = st.columns([5, 1.4, 1.4], vertical_alignment='bottom', gap='small')
-        chosen = pick_col.selectbox("World", worlds, index=worlds.index(current))
-        with new_col:
-            render_new_world()
-        if settings_col.button("", icon=":material/settings:", help="World settings", width='stretch'):
+        # The world's actions on one row above the picker: New world wide, the settings gear beside it.
+        with st.container(key="world_actions"):  # styled in app.py: one line, one height
+            new_col, settings_col = st.columns([4, 1], gap='small')
+            with new_col:
+                render_new_world()
+            open_settings = settings_col.button("", icon=":material/settings:", help="World settings",
+                                                width='stretch')
+        chosen = st.selectbox("World", worlds, index=worlds.index(current))
+        if open_settings:
             world_settings(next(entry for entry in payload['worlds'] if entry['name'] == chosen))
 
     if chosen != current:
