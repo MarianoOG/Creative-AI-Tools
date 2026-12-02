@@ -1,5 +1,6 @@
 """What keeps frames and videos current, what makes them stale, and what a render may not do twice."""
 
+import base64
 import io
 import threading
 import time
@@ -138,3 +139,21 @@ def test_a_new_episode_needs_nothing_reprocessed(world):
     episode = story.create_episode(world, "Pilot")
     plan = story.reprocess_preview(world, episode)
     assert plan["ids"] == 0 and not story.read_episode(world, episode)["lint"]
+
+
+def test_location_variations_are_drawn_from_the_preferred_panorama(monkeypatch):
+    sent = []
+    monkeypatch.setattr(generation, "_runware_bytes", lambda task: (sent.append(task), (_jpeg(), 0.05))[1])
+    name = create_world(f"w{uuid.uuid4().hex[:8]}", style="flat")
+    library.create_asset(name, "location", "dock", "A dock.")
+    form = {"world": name, "asset_type": "location", "name": "dock"}
+    client.post("/assets/variations", data=form)
+    client.post("/assets/variations", data={**form, "variation": "night", "description": "After dusk."})
+    client.patch("/assets", json={**form, "preferred": "night"})
+    # With the panorama deleted, a new variation is still drawn from the preferred one (night), not the first.
+    client.delete("/assets", params={**form, "variation": "panorama"})
+    storm = client.post("/assets/variations", data={**form, "variation": "storm", "description": "Rain."})
+    assert storm.status_code == 200 and len(sent[-1]["inputs"]["referenceImages"]) == 1
+    night = next(v for v in storm.json()["asset"]["variations"] if v["name"] == "night")
+    night_image = library.image_path(name, "location", night)
+    assert sent[-1]["inputs"]["referenceImages"][0].endswith(base64.b64encode(night_image.read_bytes()).decode())

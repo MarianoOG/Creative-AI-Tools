@@ -243,7 +243,7 @@ def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame
     description = story.frame_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
     style = read_style(world)
     if not style:
-        raise HTTPException(422, "This world has no style yet - write one in Manage worlds.")
+        raise HTTPException(422, "This world has no style yet - write one in World settings (the gear beside the world picker).")
     provider = body.provider or view["final_provider"]
     if provider not in FINAL_PROVIDERS:
         raise HTTPException(422, f"a final frame's provider must be one of {list(FINAL_PROVIDERS)}")
@@ -292,7 +292,7 @@ def generate_shot_video(world: str, episode: str, shot: str, body: Optional[Shot
     description = story.shot_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
     style = read_style(world)
     if not style:
-        raise HTTPException(422, "This world has no style yet - write one in Manage worlds.")
+        raise HTTPException(422, "This world has no style yet - write one in World settings (the gear beside the world picker).")
     directory = story.episode_dir(world, episode)
     end_frame = None
     if shot_data["end_on_next"] and following and following["final_path"]:

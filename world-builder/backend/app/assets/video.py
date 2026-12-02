@@ -68,7 +68,7 @@ VIDEO_DIRECTION = (
 def build_video_prompt(description: str, style: str) -> str:
     """The prompt for one shot video: what happens (camera included), the world's style, then how to animate the frame."""
     if not style.strip():
-        raise ValueError("this world has no style yet - write one in Manage worlds")
+        raise ValueError("this world has no style yet - write one in World settings (the gear beside the world picker)")
     if not description.strip():
         raise ValueError("description must not be empty")
     return "\n\n".join([description.strip(), f"Style: {style.strip()}", VIDEO_DIRECTION])

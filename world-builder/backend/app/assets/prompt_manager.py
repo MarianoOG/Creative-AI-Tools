@@ -316,7 +316,7 @@ def build_prompt(
     if asset_type not in FRAMING:
         raise ValueError(f"asset_type must be one of {sorted(FRAMING)}, got {asset_type!r}")
     if not style.strip():
-        raise ValueError("this world has no style yet - write one in Manage worlds")
+        raise ValueError("this world has no style yet - write one in World settings (the gear beside the world picker)")
     if not description.strip():
         raise ValueError("description must not be empty")
 

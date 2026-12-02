@@ -132,13 +132,13 @@ def render_new_variation(asset: Dict, options: Dict, provider: str) -> None:
     st.subheader("Panorama" if panorama else "New variation")
     if panorama:
         st.caption("One wide 3:1 panorama of the whole place, drawn from the description. It becomes the preferred "
-                   "image, every other variation is drawn from it, and final frames crop whatever angle a shot needs.")
+                   "image, new variations are drawn from the preferred one, and final frames crop whatever angle a "
+                   "shot needs.")
         name, change = "panorama", ""
     else:
         if asset['variations']:
-            source = asset['variations'][0]['name'] if location else asset['preferred']
-            st.caption(f"Drawn from the {'base panorama' if location else 'preferred image'} "
-                       f"(**{source}**), changed as described.")
+            st.caption(f"Drawn from the preferred {'panorama' if location else 'image'} "
+                       f"(**{asset['preferred']}**), changed as described.")
         else:
             st.caption("The first variation is drawn from the description, and becomes the preferred one.")
         name = st.text_input("Variation name", placeholder="night" if location else "older", key=f"variation_name_{key}")

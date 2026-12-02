@@ -63,11 +63,6 @@ def plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'s' if count != 1 else ''}"
 
 
-def back_to_world_button() -> None:
-    if st.button("Back to the world", icon=":material/arrow_back:"):
-        st.switch_page("pages/world.py")
-
-
 def open_asset(asset_type: str, name: str) -> None:
     st.session_state.current_asset = (asset_type, name)
     st.switch_page("pages/asset.py")

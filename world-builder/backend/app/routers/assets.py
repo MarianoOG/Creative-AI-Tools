@@ -5,10 +5,10 @@ characters and objects landscape, locations as one wide 3:1 panorama. A
 variation is rendered from the asset's preferred image (the design to keep) once
 there is one. A location's first image is its ``panorama`` of the whole place,
 drawn from the description; its other variations (night, after the storm...) are
-named and described freely, drawn from that first image, and stay panoramas.
-Locations made before panoramas keep their first image (``establishing``) as
-their base until it is regenerated, which renders it as a panorama. Nothing here
-removes a file.
+named and described freely, drawn from its preferred image like any asset's, and
+stay panoramas, so any one of them can be deleted. Locations made before
+panoramas keep their first image (``establishing``) until it is regenerated, which
+renders it as a panorama. Nothing here removes a file.
 """
 
 from __future__ import annotations
@@ -83,11 +83,6 @@ def check_provider(provider: str) -> str:
     return provider
 
 
-def _base(asset: Dict) -> Optional[str]:
-    """A location's base image, the one its other variations are drawn from: its first variation."""
-    return asset["variations"][0]["name"] if asset["variations"] else None
-
-
 def _asset(world: str, asset_type: str, name: str) -> Dict:
     asset = library.get_asset(world, asset_type, name)
     if asset is None:
@@ -121,15 +116,12 @@ def _keep_references(world: str, paths: List[Path]) -> List[Path]:
 
 
 def _anchor(world: str, asset_type: str, asset: Dict, variation: str) -> Optional[Path]:
-    """The image a variation is drawn from: a location's base panorama, or the preferred image. Never itself."""
-    if asset_type == "location":
-        candidates = [_base(asset)] if variation != _base(asset) else []
-    else:
-        candidates = [asset["preferred"]]
-    for name in candidates:
-        source = library.variation_named(asset, name)
-        if source and name != variation and (path := library.image_path(world, asset_type, source)).is_file():
-            return path
+    """The image a variation is drawn from: the asset's preferred image (for a location, a panorama like every
+    one of its variations). Never itself: the preferred image is drawn from the description."""
+    name = asset["preferred"]
+    source = library.variation_named(asset, name)
+    if source and name != variation and (path := library.image_path(world, asset_type, source)).is_file():
+        return path
     return None
 
 
@@ -141,7 +133,7 @@ def _render(world: str, asset_type: str, asset: Dict, variation: str, change: st
     anchor = _anchor(world, asset_type, asset, variation)
     options: Dict = {"aspect_ratio": "panorama"} if asset_type == "location" else {}
     if asset_type == "location" and not anchor:
-        # The base panorama (or a variation whose base image is gone): drawn from the description.
+        # The preferred panorama itself (or one whose preferred image is gone): drawn from the description.
         description = f"{subject}\n\n{change}".strip()
         references, clause = uploads, "location"
     elif asset_type == "location":
@@ -335,7 +327,7 @@ def add_variation(
 def regenerate(body: Regenerate) -> Dict:
     """Re-render one variation, or all of them, from the asset's current description and their saved references.
 
-    "All" renders the preferred image (or a location's base panorama)
+    "All" renders the preferred image
     first, so the others, rendered in parallel after it, are drawn from its new render.
     Each variation points at its new image; the old file stays on disk.
     """
@@ -348,7 +340,7 @@ def regenerate(body: Regenerate) -> Dict:
             raise HTTPException(404, f"{body.name!r} has no variation called {body.variation!r}")
         names = [body.variation]
     else:
-        first = _base(asset) if body.asset_type == "location" else asset["preferred"]
+        first = asset["preferred"]
         names = sorted((v["name"] for v in asset["variations"]), key=lambda n: n != first)
         if not names:
             raise HTTPException(409, f"{body.name!r} has no variations yet.")

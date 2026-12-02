@@ -27,16 +27,16 @@ first one made, until another is picked):
   models and FLUX 3 Klein; 21:9 with Nano Banana and FLUX 3 Image, which have no 3:1), drawn from the description,
   with its details spread across the full width so a final frame can be framed
   on any part of it. Its other variations are named and described freely
-  (night, after the storm...), drawn from that first image as the same empty
-  place, and stay panoramas. A final frame is told a location reference is a
+  (night, after the storm...), drawn from the preferred image (the star) as the
+  same empty place, and stay panoramas, so any of them can be deleted. A final frame is told a location reference is a
   panorama and to frame the shot on the part that fits.
-- Locations made before panoramas keep their first variation (`establishing`)
-  as their base, and old views (`reverse`, `detail`) keep working in frames.
-  Regenerating the base renders it as a panorama, and regenerating all renders
-  the base first and the rest from it, so one "Regenerate all" converts a location.
+- Locations made before panoramas keep their first variation (`establishing`),
+  and old views (`reverse`, `detail`) keep working in frames. Regenerating the
+  preferred one renders it as a panorama, and regenerating all renders it first
+  and the rest from it, so one "Regenerate all" converts a location.
 
-Any variation can be regenerated, or all of them at once (the preferred image,
-or a location's base panorama, first), from the asset's current description and the
+Any variation can be regenerated, or all of them at once (the preferred image
+first), from the asset's current description and the
 reference images it was made with.
 
 - `prompt_manager.py`: prompt text (style presets, framing per type, location camera, reference clauses). No I/O.
