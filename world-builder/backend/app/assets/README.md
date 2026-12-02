@@ -183,8 +183,12 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
   editing it in another app) and fills in missing ids, tags and checklists.
 - **Stale**: `final_hash` is the shot's fingerprint (scene heading, summary
   and locations, the shot's action and tags; not dialogue) when its frame was
-  made; a different one now means the frame is out of date. A video is out of
-  date when it was made from another frame or before the shot or its length changed.
+  made, and `final_ratio` the episode's aspect ratio then; a different one of
+  either now means the frame is out of date. A video is out of date when it was
+  made from another frame, or before the shot, its length, its "end on the next
+  frame" setting or that next frame changed. Renaming or deleting an asset
+  rewrites the tags in every script (a renamed character's dialogue cues too)
+  without making frames or videos stale: the asset is the same one.
 - **Unlinked**: a shot's entry stays in `episode.json` when the shot leaves the
   script, so restoring an older version (`POST .../versions/restore`) links its files again.
 - **Older episodes** (a `script.json` and scene folders) are converted on their
@@ -198,7 +202,9 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
 changes its description or picks its preferred variation. `POST
 /assets/variations` (any asset; a location's first is its panorama), `POST /assets/regenerate` and
 `POST /worlds/{world}/episodes/{episode}/shots/{shot}/generate`
-wait for the render and return the result. Each image is rendered by one
+wait for the render and return the result. A render that is already running
+(the same variation, or the same shot's frame or video) is refused with 409, so a
+second click never pays twice. Each image is rendered by one
 `provider` (`gpt-image-sunburst`, `gpt-image-flare`, `nano-banana`, `flux-3` or `flux-3-klein`).
 
 - **style**: always the world's style; generation is refused while it is

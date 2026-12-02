@@ -13,7 +13,7 @@ import streamlit as st
 
 import api
 from shared.state import notify, select_world, show_notice
-from shared.ui import grid, show_errors
+from shared.ui import grid, show_errors, usage_line
 from shared.worlds import model_select, render_world_switcher
 
 UPLOAD_TYPES = ["png", "jpg", "jpeg", "webp"]
@@ -99,7 +99,11 @@ def render_variation(asset: Dict, variation: Dict, provider: str) -> None:
             result = api.post("/assets/regenerate", json=body(asset, variation=variation['name'], provider=provider))
             finish(result, f"Regenerated **{variation['name']}**.")
     with delete_col.popover(":material/delete:", width='stretch', help="Delete"):
-        st.caption("Removes it from the asset. The image file stays in the data folder.")
+        unit = "scene" if asset['asset_type'] == 'location' else "shot"
+        tagged = usage_line(variation.get('used_in'), unit).replace("the tags are removed too",
+                                                                    "they use the preferred image instead")
+        st.caption(" ".join(part for part in ("Removes it from the asset.", tagged,
+                                               "The image file stays in the data folder.") if part))
         if st.button("Delete variation", icon=":material/delete:", key=f"delete_{key}"):
             api.delete("/assets", **body(asset, variation=variation['name']))
             notify('success', f"Removed **{variation['name']}**.")

@@ -28,7 +28,8 @@ works is in `backend/app/assets/README.md`.
 
 The sidebar holds the world picker (and, on the episode pages, the episode, newest first). Every page starts with a top bar instead of a title: its views and main actions, staying on screen as the page scrolls.
 Nothing in the app removes a file. Deleting an asset or a variation only drops
-it from `world.json`; removing a shot from the script leaves its frame and video
+it from `world.json` and its tags from the scripts (a deleted variation's tags fall back
+to the asset's preferred image; its delete says where it is used); removing a shot from the script leaves its frame and video
 on disk (restore an older version to link them again); deleting a world or an
 episode moves its folder into a hidden `.deleted/` folder next to it. Each asks first.
 

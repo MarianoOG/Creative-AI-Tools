@@ -16,7 +16,7 @@ from PIL import Image
 
 import api
 from shared.state import notify, show_notice
-from shared.ui import grid, open_asset, open_script, plural, show_errors, top_bar, view_picker
+from shared.ui import grid, open_asset, open_script, plural, show_errors, top_bar, usage_line, view_picker
 from shared.worlds import render_world_switcher
 
 ASSET_TABS = {'character': "Characters", 'location': "Locations", 'object': "Objects"}
@@ -74,7 +74,11 @@ def render_tile(world: str, asset: dict) -> None:
 
     render_actions(
         f"{asset_type}_{name}", lambda: open_asset(asset_type, name),
-        f"Removes **{name}** from the world. Its image files stay in the data folder.", f"Delete {asset_type}", delete,
+        " ".join(part for part in (
+            f"Removes **{name}** from the world.",
+            usage_line(asset.get('used_in'), "scene" if asset_type == "location" else "shot"),
+            "Its image files stay in the data folder.") if part),
+        f"Delete {asset_type}", delete,
     )
 
 
