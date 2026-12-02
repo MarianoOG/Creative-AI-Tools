@@ -63,13 +63,15 @@ TEMPLATE_BODY = """INT. PLACE - TIME OF DAY
 
 = One line on what this scene is about.
 
-Describe the first shot: what we see, who is in it and what they do.
+Frame: How wide or close, from which angle, who or what we see and how they feel, at the very start of the shot.
+Animation: What happens next: how the characters move, how the camera moves, what we hear.
 
 CHARACTER NAME
 (how they say it)
 What they say.
 
-Describe the next shot.
+Frame: The next shot's first image.
+Animation: What moves in it.
 """
 
 #: Held across each read-change-write of an episode, so parallel renders never drop each other's files.
@@ -185,7 +187,9 @@ def video_fingerprint(scene: Dict, shot: Dict) -> str:
 
 
 def _text_hash(shot: Dict) -> str:
-    return hashlib.sha1(fountain.shot_text(shot).encode()).hexdigest()[:16]
+    """Changes with the shot's words, and with the checklist itself, so a new checklist checks every shot again."""
+    data = fountain.shot_text(shot) + "\n" + "|".join(tagging.CHECKLIST)
+    return hashlib.sha1(data.encode()).hexdigest()[:16]
 
 
 def _file(world: str, episode: str, name: Optional[str]) -> Optional[str]:
@@ -367,7 +371,8 @@ def _tag(world: str, parsed: Dict, scene_notes: List[Dict], shot_notes: List[Lis
     for scene, scene_note, notes in zip(parsed["scenes"], scene_notes, shot_notes):
         shots = [
             {"key": note["id"], "action": shot["action"],
-             "dialogue": " / ".join(f"{line['cue']}: {line['text']}" for line in shot["dialogue"])}
+             "dialogue": " / ".join(f"{line['cue']}: {line['text']}" for line in shot["dialogue"]),
+             **_parts(shot["action"])}
             for shot, note in zip(scene["shots"], notes) if note["id"] in jobs
         ]
         if shots or scene_note["id"] in scene_jobs:
@@ -378,7 +383,8 @@ def _tag(world: str, parsed: Dict, scene_notes: List[Dict], shot_notes: List[Lis
     except Exception as exc:  # the save must never be lost to a tagging failure
         return f"Tags and checklist were not updated ({exc}). Use Reprocess to try again."
     for scene_note in scene_notes:
-        if scene_note["id"] in scene_jobs and scene_note["id"] in answer["scenes"]:
+        # The model only adds: a scene that has a location keeps it; a shot keeps every tag it has.
+        if scene_note["id"] in scene_jobs and scene_note["id"] in answer["scenes"] and not scene_note.get("loc"):
             scene_note["loc"] = answer["scenes"][scene_note["id"]]
     for scene, notes in zip(parsed["scenes"], shot_notes):
         for shot, note in zip(scene["shots"], notes):
@@ -386,7 +392,10 @@ def _tag(world: str, parsed: Dict, scene_notes: List[Dict], shot_notes: List[Lis
             if result is None:
                 continue
             if note["id"] in shot_jobs:
-                note["chars"], note["objs"] = result["chars"], result["objs"]
+                for key in ("chars", "objs"):
+                    current = list(note.get(key, []))
+                    bases = {name.split(":")[0] for name in current}
+                    note[key] = current + [name for name in result[key] if name.split(":")[0] not in bases]
             entry = meta["shots"].setdefault(note["id"], {})
             entry["check"] = {"hash": _text_hash(shot), "missing": result["missing"]}
     return None
@@ -669,9 +678,35 @@ def references(scene: Dict, shot: Dict) -> Dict[str, List[str]]:
     return {"characters": shot["characters"], "locations": scene["locations"], "objects": shot["objects"]}
 
 
+def _parts(action: str) -> Dict[str, str]:
+    """A shot's ``frame`` and ``animation`` text, when it marks them."""
+    parts = fountain.split_action(action)
+    return {"frame": parts["frame"], "animation": parts["animation"]} if parts["marked"] else {}
+
+
+#: Tells the image model which moment to draw: a shot's video starts from its frame.
+FRAME_MOMENT = ("Draw only the very first moment of this shot, before anything in it moves or happens: "
+                "the video starts from this image.")
+
+
+def frame_description(scene: Dict, shot: Dict, cast: List[str]) -> str:
+    """What a shot's frame should show: only its ``Frame:`` text (the animation is left out, so the image model
+    is not tempted to draw it), with ``cast``. A shot without it is all one text, still drawn at its first moment."""
+    parts = fountain.split_action(shot["action"])
+    # The scene's summary is left out: it tells the whole scene, which pulls the image to later moments.
+    lines = [scene["heading"], parts["frame"] if parts["marked"] and parts["frame"] else shot["action"]]
+    lines.append(FRAME_MOMENT)
+    if cast:
+        lines.append("In this shot:\n" + "\n".join(f"- {line}" for line in cast))
+    return "\n".join(line for line in lines if line.strip())
+
+
 def shot_description(scene: Dict, shot: Dict, cast: List[str]) -> str:
-    """What a shot's frame (and video) should show, with ``cast`` (one line per character, location or object)."""
-    lines = [scene["heading"], scene["summary"], shot["action"]]
+    """What a shot's video should show, with ``cast`` (one line per character, location or object). The video starts
+    from the frame, so a shot with an ``Animation:`` line is described by it alone; one without, by its whole text."""
+    parts = fountain.split_action(shot["action"])
+    motion = parts["animation"] if parts["marked"] and parts["animation"] else shot["action"]
+    lines = [scene["heading"], motion]  # the summary tells the whole scene, not this shot
     if cast:
         lines.append("In this shot:\n" + "\n".join(f"- {line}" for line in cast))
     return "\n".join(line for line in lines if line.strip())

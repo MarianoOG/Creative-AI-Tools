@@ -46,7 +46,7 @@ reference images it was made with.
 - `story.py`: episodes: their `script.fountain` and `episode.json`, versions, and converting older episodes.
 - `fountain.py`: reading Fountain screenplays, the app's hidden notes, the linter and the preview. No I/O.
 - `sync.py`: carrying scene and shot ids from the saved script to an edited one, and the change summary. No I/O.
-- `tagging.py`: tags and the checklist from the text model (Claude Haiku on Runware by default).
+- `tagging.py`: tags and the checklist from TypeSafe's Jev model, as small yes/no questions.
 - `video.py`: shot videos (Runware MiniMax H3 Fast) and their prompt.
 
 The HTTP API is in `app/routers/`. The one key (`RUNWARE_API_KEY`) goes in
@@ -163,13 +163,21 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
   recognition is a new one. The previous file goes to `.versions/`.
   `POST .../preview` says what a save would change, without saving.
 - **Tags and checklist**: on save, new and changed shots (and scenes) go to the
-  text model (`TEXT_MODEL`, default `anthropic:claude@haiku-5.5`, through
-  Runware's OpenAI-compatible endpoint). It tags each shot's characters and
-  objects and each scene's locations, using only names the world has, and says
-  which checklist items (framing, camera angle, camera movement, who or what is
-  in frame, what happens) a shot does not mention. It never suggests values.
+  TypeSafe's Jev model (System One API, `JEV_API_KEY`, pinned to `jev-1.14.0`;
+  `JEV_MODEL` changes it). A shot is three requests, all sent at the same
+  time, with only yes/no and pick-one questions: its tags (asked of the whole
+  shot: one yes/no per character and object of the world, a pick-one for the
+  variation when an asset has several), its **Frame** checks (framing, camera
+  angle, who or what is in frame, emotion) asked of its `Frame:` text, and its
+  **Animation** checks (what happens, character movement, camera movement,
+  sound) asked of its `Animation:` text; a shot without them is checked whole.
+  Emotion only counts on a shot with a character or dialogue. Each scene that
+  needs its location is one more request, one pick-one question (a scene has
+  one location). The model only adds: a shot keeps every tag it has, and a
+  scene that has a location keeps it. A yes is a
+  probability of 0.5 or more. It never suggests values.
   Tags set by hand (`PATCH .../shots/{shot}`, `PATCH .../scenes/{scene}`) are
-  not changed by the model again. If the call fails, the save goes through
+  not touched by the model again. If the call fails, the save goes through
   without them.
 - **Reprocess** (`POST .../reprocess`) reads the file as it is on disk (after
   editing it in another app) and fills in missing ids, tags and checklists.

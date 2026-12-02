@@ -192,3 +192,44 @@ def test_the_video_model_is_kept_per_episode(world):
     assert story.read_episode(world, episode)["video_model"] == "gemini-omni-flash-1.2"
     with pytest.raises(ValueError):
         story.set_settings(world, episode, video_model="no-such-model")
+
+
+def test_the_model_only_adds_tags(world, monkeypatch):
+    """An edit re-asks the model, but it never takes away a tag or changes a scene's location."""
+    library.create_asset(world, "character", "tom", "A boy.")
+    library.create_asset(world, "location", "garden", "A garden.")
+    replies = [("kitchen", ["mara"]), ("garden", ["tom"])]
+
+    def fake(world_data, scenes):
+        location, chars = replies.pop(0)
+        return {
+            "scenes": {scene["key"]: [location] for scene in scenes if scene["tag"]},
+            "shots": {shot["key"]: {"chars": chars, "objs": [], "missing": []}
+                      for scene in scenes for shot in scene["shots"]},
+        }
+    monkeypatch.setattr(tagging, "tag", fake)
+    episode = story.create_episode(world, "Pilot")
+    story.save_text(world, episode, TEXT)
+    edited = TEXT.replace("INT. KITCHEN - DAY", "INT. KITCHEN - NIGHT").replace("Mara walks in.", "Mara walks in with Tom.")
+    view = story.save_text(world, episode, edited)["episode"]
+    scene = view["scenes"][0]
+    assert scene["locations"] == ["kitchen"]
+    assert scene["shots"][0]["characters"] == ["mara", "tom"]
+
+
+def test_frame_and_video_prompts_use_their_own_part():
+    scene = {"heading": "INT. KITCHEN - DAY", "summary": ""}
+    shot = {"action": "Frame: Mara in the door, scared.\nAnimation: She walks in."}
+    frame = story.frame_description(scene, shot, [])
+    video = story.shot_description(scene, shot, [])
+    assert "Mara in the door, scared." in frame and "walks in" not in frame and "Frame:" not in frame
+    assert "She walks in." in video and "scared" not in video and "Animation:" not in video
+    plain = {"action": "Mara walks in."}
+    assert "Mara walks in." in story.frame_description(scene, plain, []) and "Mara walks in." in story.shot_description(scene, plain, [])
+
+
+def test_cast_lines_describe_only_assets_without_an_image():
+    from app.routers.story import _cast_line
+    assets = {"mara": {"name": "mara", "description": "A girl.", "variations": []}}
+    assert _cast_line(assets, "mara", "character", has_image=True) == "mara (character)"
+    assert _cast_line(assets, "mara", "character", has_image=False) == "mara (character): A girl."
