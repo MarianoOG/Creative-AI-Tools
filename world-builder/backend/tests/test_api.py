@@ -35,3 +35,29 @@ def test_episode_routes(monkeypatch):
     assert client.get(f"{base}").json()["episodes"][0]["shot_count"] == 3
     options = client.get("/assets/options").json()
     assert options["checklist"] and options["text_model"] == "jev-1.14.0"
+
+
+def test_inserts_are_not_rendered_and_take_a_file(monkeypatch):
+    def fake(world, scenes):
+        return {"scenes": {}, "shots": {shot["key"]: {"type": "footage"} for scene in scenes for shot in scene["shots"]
+                                        if shot.get("classify")}}
+    monkeypatch.setattr(tagging, "tag", fake)
+    world = create_world(f"w{uuid.uuid4().hex[:8]}", style="flat")
+    base = f"/worlds/{world}/episodes"
+    name = client.post(base, json={"title": "Pilot"}).json()["name"]
+    episode = client.patch(f"{base}/{name}", json={"mixed_media": True}).json()
+    shot = episode["scenes"][0]["shots"][0]
+    assert episode["mixed_media"] and shot["insert"] and shot["type"] == "footage"
+
+    url = f"{base}/{name}/shots/{shot['id']}"
+    assert client.post(f"{url}/generate").status_code == 422
+    assert client.post(f"{url}/video").status_code == 422
+    assert client.post(f"{url}/insert", files={"file": ("notes.txt", b"x")}).status_code == 422
+    uploaded = client.post(f"{url}/insert", files={"file": ("drone.MP4", b"mp4")}).json()
+    assert uploaded["scenes"][0]["shots"][0]["insert_path"].endswith("-insert.mp4")
+
+    # Made an animation shot by hand, it is generated again and takes no file.
+    patched = client.patch(url, json={"type": "animation"}).json()
+    assert not patched["scenes"][0]["shots"][0]["insert"]
+    assert client.post(f"{url}/insert", files={"file": ("drone.mp4", b"mp4")}).status_code == 422
+    assert client.get("/assets/options").json()["shot_types"]["graphics"] == "Motion graphics"

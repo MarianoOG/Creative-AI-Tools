@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import uuid
+from pathlib import Path
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, File, HTTPException, UploadFile
 from PIL import Image
 from pydantic import BaseModel
 
@@ -13,10 +15,14 @@ from app.assets.generation import (
     ASPECT_RATIOS, FINAL_PROVIDERS, FINAL_QUALITY, FINAL_RESOLUTION, generate_image,
 )
 from app.assets.prompt_manager import ASSET_DIRS
+from app.assets.tagging import SHOT_TYPE_NAMES
 from app.assets.worlds import read_style, read_world
 from app.routers.common import call, check_world, provider_errors, rendering
 
 router = APIRouter(prefix="/worlds/{world}/episodes", tags=["story"])
+
+#: What an insert's file can be: a clip, or a still (a title card, a chart).
+INSERT_EXTENSIONS = (".mp4", ".mov", ".m4v", ".webm", ".png", ".jpg", ".jpeg", ".webp")
 
 
 class NewEpisode(BaseModel):
@@ -34,6 +40,8 @@ class Settings(BaseModel):
     aspect_ratio: Optional[str] = None
     final_provider: Optional[str] = None
     video_model: Optional[str] = None
+    #: Classify shots as animation, motion graphics or footage; the last two are inserts, never generated.
+    mixed_media: Optional[bool] = None
 
 
 class ShotEdit(BaseModel):
@@ -41,6 +49,8 @@ class ShotEdit(BaseModel):
     end_on_next: Optional[bool] = None
     characters: Optional[List[str]] = None
     objects: Optional[List[str]] = None
+    #: ``animation``, ``graphics`` or ``footage`` (a key of ``tagging.SHOT_TYPES``), set by hand from then on.
+    type: Optional[str] = None
 
 
 class SceneEdit(BaseModel):
@@ -124,16 +134,19 @@ def reprocess(world: str, episode: str) -> Dict:
 
 @router.patch("/{episode}")
 def patch_settings(world: str, episode: str, body: Settings) -> Dict:
+    """The aspect ratio, models and mixed media. Turning mixed media on classifies the shots that have no type yet
+    (and fills in anything else Reprocess would); a ``warning`` says if the text model failed."""
     check_world(world)
-    return call(story.set_settings, world, episode, body.aspect_ratio, body.final_provider, body.video_model)
+    return call(story.set_settings, world, episode, body.aspect_ratio, body.final_provider, body.video_model,
+                body.mixed_media)
 
 
 @router.patch("/{episode}/shots/{shot}")
 def patch_shot(world: str, episode: str, shot: str, body: ShotEdit) -> Dict:
-    """A shot's clip length, tags (set by hand from then on) or "end on the next shot's frame"."""
+    """A shot's clip length, tags or type (both set by hand from then on) or "end on the next shot's frame"."""
     check_world(world)
     return call(story.set_shot, world, episode, shot, duration=body.duration, end_on_next=body.end_on_next,
-                characters=body.characters, objects=body.objects)
+                characters=body.characters, objects=body.objects, shot_type=body.type)
 
 
 @router.patch("/{episode}/scenes/{scene}")
@@ -225,6 +238,13 @@ def _shot(world: str, episode: str, shot: str) -> tuple[Dict, Dict, Dict, Option
     return view, scene_data, shot_data, following
 
 
+def _not_insert(shot_data: Dict) -> None:
+    """Refuse to render an insert: its file is made elsewhere and uploaded."""
+    if shot_data["insert"]:
+        raise HTTPException(422, f"This shot is an insert ({SHOT_TYPE_NAMES[shot_data['type']].lower()}): nothing is "
+                            "generated for it. Upload its file on the Video page, or make it an animation shot.")
+
+
 @router.post("/{episode}/shots/{shot}/generate")
 def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame] = None) -> Dict:
     """Render a shot's final frame, replacing the one it had (whose file stays on disk).
@@ -238,6 +258,7 @@ def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame
     body = body or FinalFrame()
     check_world(world)
     view, scene_data, shot_data, _ = _shot(world, episode, shot)
+    _not_insert(shot_data)
     if not (scene_data["heading"] + scene_data["summary"] + shot_data["action"]).strip():
         raise HTTPException(422, "Describe the shot (or the scene) before generating it.")
     description = story.frame_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
@@ -281,6 +302,7 @@ def generate_shot_video(world: str, episode: str, shot: str, body: Optional[Shot
     """
     check_world(world)
     view, scene_data, shot_data, following = _shot(world, episode, shot)
+    _not_insert(shot_data)
     model = (body.model if body else None) or view["video_model"]
     if model not in video.VIDEO_MODELS:
         raise HTTPException(422, f"the video model must be one of {list(video.VIDEO_MODELS)}")
@@ -303,3 +325,22 @@ def generate_shot_video(world: str, episode: str, shot: str, body: Optional[Shot
             duration=shot_data["duration"], end_frame=end_frame, model=model,
         )
     return story.set_shot_file(world, episode, shot, "video", path, video_model=model)
+
+
+@router.post("/{episode}/shots/{shot}/insert")
+def upload_insert(world: str, episode: str, shot: str, file: UploadFile = File(...)) -> Dict:
+    """Give an insert (a motion graphics or footage shot) its file: a clip or a still made elsewhere. It is saved as
+    ``{uuid8}-{shot id}-insert.{ext}`` in ``shots/``; the one it replaces stays on disk."""
+    check_world(world)
+    _, _, shot_data, _ = _shot(world, episode, shot)
+    if not shot_data["insert"]:
+        raise HTTPException(422, "Only an insert (motion graphics or footage) takes a file. Animation shots are "
+                            "generated.")
+    suffix = Path(file.filename or "").suffix.lower()
+    if suffix not in INSERT_EXTENSIONS:
+        raise HTTPException(422, f"An insert's file must be one of {', '.join(INSERT_EXTENSIONS)}.")
+    directory = story.shots_dir(world, episode)
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / f"{uuid.uuid4().hex[:8]}-{shot}-insert{suffix}"
+    path.write_bytes(file.file.read())
+    return call(story.set_shot_file, world, episode, shot, "insert", path)

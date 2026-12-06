@@ -31,7 +31,7 @@ from app.assets.generation import (
 from app.assets.prompt_manager import (
     ASSET_DIRS, LEGACY_VIEW_CHANGES, STYLES, build_prompt, variation_description,
 )
-from app.assets.tagging import CHECK_GROUPS, CHECKLIST, NEEDS_CHARACTERS, TEXT_MODEL
+from app.assets.tagging import CHECK_GROUPS, CHECKLIST, INSERT_TYPES, NEEDS_CHARACTERS, SHOT_TYPE_NAMES, TEXT_MODEL
 from app.assets.worlds import DEFAULT_WORLD, read_style, slugify, world_dir
 from app.routers.common import call, check_world, provider_errors, rendering
 
@@ -211,6 +211,8 @@ def options() -> Dict:
         "checklist": CHECKLIST,
         "checklist_groups": CHECK_GROUPS,
         "checklist_needs_characters": NEEDS_CHARACTERS,
+        "shot_types": SHOT_TYPE_NAMES,
+        "insert_types": list(INSERT_TYPES),
         "text_model": TEXT_MODEL,
         "default_world": DEFAULT_WORLD,
         "video": {

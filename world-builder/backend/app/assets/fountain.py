@@ -18,7 +18,8 @@ of the scene heading or of the shot's last action line. These notes are hidden
 in the app's editor (:func:`strip_notes`) and written back on save
 (:func:`annotate`). A note's keys: ``id`` (scenes and shots), ``loc``
 (a scene's locations), ``chars`` and ``objs`` (a shot's characters and
-objects) and ``dur`` (a shot's clip length in seconds). A tag key that is
+objects), ``dur`` (a shot's clip length in seconds) and ``type`` (a shot's type:
+``animation``, ``graphics`` or ``footage``; missing until it is classified). A tag key that is
 present but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
 """
 
@@ -63,7 +64,7 @@ def parse_note(body: str) -> Dict[str, Any]:
 def format_note(note: Dict[str, Any]) -> str:
     """The inverse of :func:`parse_note`, in a fixed key order. Empty if there is nothing to say."""
     parts = []
-    for key in ("id", "dur", *LIST_KEYS):
+    for key in ("id", "dur", "type", *LIST_KEYS):
         if key not in note or note[key] is None:
             continue
         value = note[key]
@@ -265,7 +266,8 @@ def _attach_notes(scenes: List[Dict], found: List[Tuple[int, Dict]]) -> None:
 
 
 def _lint(lines: List[str], scenes: List[Dict], page_end: int) -> List[Dict[str, Any]]:
-    """Common Fountain mistakes, by line. None of them stops a save."""
+    """Common Fountain mistakes, by line. None of them stops a save. The ones about a shot's ``Frame:`` and
+    ``Animation:`` lines are marked ``part``: they do not apply to an insert, which is not generated."""
     found = []
 
     def blank(position: int) -> bool:
@@ -289,12 +291,12 @@ def _lint(lines: List[str], scenes: List[Dict], page_end: int) -> List[Dict[str,
         for shot in scene["shots"]:
             parts = split_action(shot["action"])
             if not parts["marked"]:
-                found.append({"line": shot["start"], "message": "Split this shot into a line starting Frame: (what "
-                              "its first frame shows) and one starting Animation: (what moves after it)."})
+                found.append({"line": shot["start"], "part": True, "message": "Split this shot into a line starting "
+                              "Frame: (what its first frame shows) and one starting Animation: (what moves after it)."})
             elif not parts["frame"] or not parts["animation"]:
                 missing = "Frame:" if not parts["frame"] else "Animation:"
-                found.append({"line": shot["start"], "message": f"This shot has no {missing} line. Frame: and "
-                              "Animation: go in the same paragraph, with no blank line between them."})
+                found.append({"line": shot["start"], "part": True, "message": f"This shot has no {missing} line. "
+                              "Frame: and Animation: go in the same paragraph, with no blank line between them."})
         if not scene["shots"]:
             found.append({"line": scene["line"], "message": "This scene has no action yet, so it has no shots."})
     return found

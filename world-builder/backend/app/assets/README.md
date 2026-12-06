@@ -46,7 +46,7 @@ reference images it was made with.
 - `story.py`: episodes: their `script.fountain` and `episode.json`, versions, and converting older episodes.
 - `fountain.py`: reading Fountain screenplays, the app's hidden notes, the linter and the preview. No I/O.
 - `sync.py`: carrying scene and shot ids from the saved script to an edited one, and the change summary. No I/O.
-- `tagging.py`: tags and the checklist from TypeSafe's Jev model, as small yes/no questions.
+- `tagging.py`: tags, the checklist and shot types from TypeSafe's Jev model, as small yes/no and pick-one questions.
 - `video.py`: shot videos (Runware MiniMax H3 Fast) and their prompt.
 
 The HTTP API is in `app/routers/`. The one key (`RUNWARE_API_KEY`) goes in
@@ -139,7 +139,11 @@ Who lit this?
 `loc`, `chars` and `objs` are tags: `name` for an asset's preferred image,
 `name:variation` for a specific one (`fox_hero:older`). A key that is there
 but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
-`dur` is the clip's length (5, 6, 8, 10 or 15 seconds; 5 when left out).
+`dur` is the clip's length (5, 6, 8, 10 or 15 seconds; 5 when left out). `type`
+is what kind of shot it is: `animation`, `graphics` (motion graphics) or
+`footage`; missing until the text model or a person says. It only counts in an
+episode with mixed media on; there, `graphics` and `footage` are **inserts**:
+nothing is generated for them, and they take an uploaded file instead.
 
 `episode.json` holds only what a screenplay cannot:
 
@@ -147,9 +151,11 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
 {
   "aspect_ratio": "landscape",
   "final_provider": "nano-banana",
+  "mixed_media": false,
   "shots": {"a3f9c2": {
     "final": "shots/3a4b5c6d-a3f9c2-final.jpg", "final_hash": "...",
     "video": "shots/7e8f9a0b-a3f9c2-video.mp4", "video_hash": "...", "video_final": "shots/3a4b5c6d-a3f9c2-final.jpg",
+    "insert": "shots/5e6f7a8b-a3f9c2-insert.mp4", "type_manual": false,
     "end_on_next": false, "tags_manual": false, "check": {"hash": "...", "missing": ["Camera angle"]}
   }},
   "scenes": {"k7q2d8": {"tags_manual": false}}
@@ -171,12 +177,17 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
   angle, who or what is in frame, emotion) asked of its `Frame:` text, and its
   **Animation** checks (what happens, character movement, camera movement,
   sound) asked of its `Animation:` text; a shot without them is checked whole.
-  Emotion only counts on a shot with a character or dialogue. Each scene that
+  Emotion only counts on a shot with a character or dialogue. With mixed media
+  on, a new or changed shot without a type set by hand gets one more request,
+  one pick-one question: animation, motion graphics or footage (`SHOT_TYPES` in
+  `tagging.py`). Turning mixed media on (`PATCH .../episodes/{episode}` with
+  `{"mixed_media": true}`) runs Reprocess when some shot has no type yet. An
+  insert's missing `Frame:` and `Animation:` lines are not flagged. Each scene that
   needs its location is one more request, one pick-one question (a scene has
   one location). The model only adds: a shot keeps every tag it has, and a
   scene that has a location keeps it. A yes is a
   probability of 0.5 or more. It never suggests values.
-  Tags set by hand (`PATCH .../shots/{shot}`, `PATCH .../scenes/{scene}`) are
+  Tags and types set by hand (`PATCH .../shots/{shot}`, `PATCH .../scenes/{scene}`) are
   not touched by the model again. If the call fails, the save goes through
   without them.
 - **Reprocess** (`POST .../reprocess`) reads the file as it is on disk (after
@@ -234,3 +245,7 @@ second click never pays twice. Each image is rendered by one
   `{uuid8}-{shot id}-video.mp4` in `shots/`, and its billed cost is logged (the model's list price,
   $0.08/s or $0.07/s, marked estimated, if Runware reports none). Regenerating a frame leaves the old clip
   in place until the video is regenerated too.
+- **inserts**: neither endpoint renders a motion graphics or footage shot in an
+  episode with mixed media on (422). `POST .../shots/{shot}/insert` takes its
+  file instead (multipart `file`: mp4, mov, m4v, webm, png, jpg or webp), saved
+  as `{uuid8}-{shot id}-insert.{ext}` in `shots/` and pointed at by `insert`.

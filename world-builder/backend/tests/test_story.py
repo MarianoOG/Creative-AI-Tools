@@ -234,3 +234,95 @@ def test_cast_lines_describe_only_assets_without_an_image():
     assets = {"mara": {"name": "mara", "description": "A girl.", "variations": []}}
     assert _cast_line(assets, "mara", "character", has_image=True) == "mara (character)"
     assert _cast_line(assets, "mara", "character", has_image=False) == "mara (character): A girl."
+
+
+MIXED = """Title: Pilot
+
+INT. KITCHEN - DAY
+
+Frame: Wide on Mara at the table.
+Animation: She lifts the lantern.
+
+A map of the valley, a red line drawn along the river.
+
+Drone footage over the real river at dawn.
+"""
+
+
+@pytest.fixture
+def typing_calls(monkeypatch):
+    """A fake text model that also answers each shot's type: graphics for the map, footage for the drone."""
+    seen = []
+
+    def kind(action):
+        return "graphics" if "map" in action else "footage" if "footage" in action else "animation"
+
+    def fake(world_data, scenes):
+        seen.append(scenes)
+        shots = {}
+        for scene in scenes:
+            for shot in scene["shots"]:
+                result = {"chars": [], "objs": [], "missing": []} if shot.get("tag", True) else {}
+                if shot.get("classify"):
+                    result["type"] = kind(shot["action"])
+                shots[shot["key"]] = result
+        return {"scenes": {scene["key"]: ["kitchen"] for scene in scenes if scene["tag"]}, "shots": shots}
+    monkeypatch.setattr(tagging, "tag", fake)
+    return seen
+
+
+def test_mixed_media_off_means_every_shot_is_animation(world, typing_calls):
+    episode = story.create_episode(world, "Pilot")
+    view = story.save_text(world, episode, MIXED)["episode"]
+    assert [shot["type"] for shot in view["scenes"][0]["shots"]] == ["animation"] * 3
+    # No type is asked while mixed media is off.
+    assert not any(shot.get("classify") for scene in typing_calls[-1] for shot in scene["shots"])
+    assert sum(1 for item in view["lint"] if item.get("part")) == 2
+
+
+def test_turning_mixed_media_on_classifies_and_drops_frame_lint(world, typing_calls):
+    episode = story.create_episode(world, "Pilot")
+    story.save_text(world, episode, MIXED)
+    typing_calls.clear()
+    view = story.set_settings(world, episode, mixed_media=True)
+    shots = view["scenes"][0]["shots"]
+    assert [shot["type"] for shot in shots] == ["animation", "graphics", "footage"]
+    assert [shot["insert"] for shot in shots] == [False, True, True]
+    # Only the types were asked: every shot already had its tags and checklist.
+    asked = [shot for scene in typing_calls[0] for shot in scene["shots"]]
+    assert all(shot["classify"] and not shot["tag"] for shot in asked)
+    # Inserts need no Frame: and Animation: lines, in the saved view and in a preview of unsaved text.
+    assert not any(item.get("part") for item in view["lint"])
+    preview = story.preview(world, episode, MIXED.replace("at dawn", "at dusk"))
+    assert not any(item.get("part") for item in preview["lint"])
+    assert not view["needs_reprocess"]
+
+    # Off again: every shot is animation, but the types are kept for the next time it is on.
+    off = story.set_settings(world, episode, mixed_media=False)
+    assert all(shot["type"] == "animation" for shot in off["scenes"][0]["shots"])
+    on = story.set_settings(world, episode, mixed_media=True)
+    assert [shot["type"] for shot in on["scenes"][0]["shots"]] == ["animation", "graphics", "footage"]
+
+
+def test_shot_type_by_hand_survives_edits(world, typing_calls):
+    episode = story.create_episode(world, "Pilot")
+    story.set_settings(world, episode, mixed_media=True)
+    shot = story.save_text(world, episode, MIXED)["episode"]["scenes"][0]["shots"][1]
+    assert shot["type"] == "graphics"
+    story.set_shot(world, episode, shot["id"], shot_type="footage")
+    view = story.save_text(world, episode, MIXED.replace("a red line", "a blue line"))["episode"]
+    edited = view["scenes"][0]["shots"][1]
+    assert edited["type"] == "footage" and edited["type_manual"] and edited["id"] == shot["id"]
+    with pytest.raises(ValueError):
+        story.set_shot(world, episode, shot["id"], shot_type="cartoon")
+
+
+def test_insert_file_is_linked(world, typing_calls):
+    episode = story.create_episode(world, "Pilot")
+    story.set_settings(world, episode, mixed_media=True)
+    shot = story.save_text(world, episode, MIXED)["episode"]["scenes"][0]["shots"][2]
+    clip = story.shots_dir(world, episode) / f"abcd1234-{shot['id']}-insert.mp4"
+    clip.parent.mkdir(exist_ok=True)
+    clip.write_bytes(b"mp4")
+    view = story.set_shot_file(world, episode, shot["id"], "insert", clip)
+    assert view["scenes"][0]["shots"][2]["insert_path"].endswith("-insert.mp4")
