@@ -59,8 +59,8 @@ def file_name(scene: Dict, shot: Dict, path: str) -> str:
 
 
 def shot_file(shot: Dict) -> Optional[str]:
-    """The file a shot plays in the timeline: an insert's uploaded file, an animation shot's video."""
-    return shot.get('insert_path') if shot.get('insert') else shot.get('video_path')
+    """The file a shot plays in the timeline: an insert's card, an animation shot's video."""
+    return shot.get('card_path') if shot.get('insert') else shot.get('video_path')
 
 
 def export_files(script: Dict, key: str) -> Tuple[Tuple[str, str], ...]:
@@ -71,15 +71,15 @@ def export_files(script: Dict, key: str) -> Tuple[Tuple[str, str], ...]:
 
 
 def timeline_files(script: Dict) -> Tuple[Tuple[str, str], ...]:
-    """Every file the timeline plays, in story order: each animation shot's video and each insert's file."""
+    """Every file the timeline plays, in story order: each animation shot's video and each insert's card."""
     return tuple((file_name(scene, shot, shot_file(shot)), shot_file(shot))
                  for scene, shot in shots_in_order(script) if shot_file(shot))
 
 
 def timeline_csv(script: Dict, type_names: Dict[str, str]) -> str:
-    """The episode as a timeline, one row per shot in story order: where it starts and how long it runs, its type,
-    its file in the export (empty while it has none: a gap to fill) and what it shows. An insert's row is the brief
-    for whoever makes or films it."""
+    """The episode as a timeline, one row per shot in story order: where it starts and how long it runs (the shot's
+    length: a longer clip is trimmed to it), its type, its file in the export (empty while it has none: a gap) and
+    what it shows. An insert's row is the brief for whoever makes or films it."""
     buffer = io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow(["shot", "type", "start_s", "length_s", "file", "scene", "what_it_shows"])
@@ -119,6 +119,14 @@ def generate_shots(world: str, episode: str, shots: List[Tuple[str, str]], what:
         notify('warning', f"Generated {len(shots) - len(warnings)} of {len(shots)} {what}(s). Failed: " + "; ".join(warnings))
     else:
         notify('success', f"Generated {len(shots)} {what}(s).")
+
+
+def draw_cards(world: str, episode: str, script: Dict) -> Dict:
+    """Have the backend draw the cards of inserts that have none or an out-of-date one (local and free), and
+    return the episode as it is then."""
+    if any(shot.get('card_stale') for _, shot in shots_in_order(script)):
+        return api.post(f"{episode_url(world, episode)}/cards")
+    return script
 
 
 def save_shot_setting(world: str, episode: str, shot_id: str, field: str, key: str) -> None:

@@ -17,8 +17,6 @@ def init_session_state() -> None:
         'script_revision': 0,
         # (world, episode) -> the Script editor's unsaved text, kept while you visit other pages.
         'drafts': {},
-        # Bumped after each insert upload, so its uploader comes back empty.
-        'insert_uploads': 0,
         # One-shot (kind, text) message shown after the rerun that caused it.
         'notice': None,
     }

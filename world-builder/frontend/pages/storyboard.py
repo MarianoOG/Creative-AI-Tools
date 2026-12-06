@@ -11,8 +11,8 @@ rough list price).
 
 A final frame is the finished image of a shot, rendered once by one of the Runware image models at 1K (the video's size) from
 the shot's text and the designs of everything tagged on it (and the locations
-tagged on its scene), in the world's style. Inserts (motion graphics and footage, with mixed media on) have no
-frame: each shows a card with what it should show instead. Each frame can be regenerated on its own (there is no "regenerate all": it
+tagged on its scene), in the world's style. An insert (motion graphics or footage) has no frame: its card
+(drawn here, free) holds its place. Each frame can be regenerated on its own (there is no "regenerate all": it
 costs too much to be one click away); the old file stays on disk.
 """
 
@@ -25,7 +25,8 @@ import streamlit as st
 import api
 from shared.state import show_notice
 from shared.story import (
-    build_zip, episode_url, excerpt, export_files, generate_shots, pick_episode, shot_label, shots_in_order,
+    build_zip, draw_cards, episode_url, excerpt, export_files, generate_shots, pick_episode, shot_label,
+    shots_in_order,
 )
 from shared.ui import grid, plural, top_bar
 from shared.worlds import render_world_switcher
@@ -50,16 +51,7 @@ def price_label(usd: Optional[float]) -> str:
     return f"~\\${amount[:-1] if amount.endswith('0') else amount}"  # 0.050 -> 0.05, 0.015 stays
 
 
-def render_insert(label: str, shot: Dict, type_names: Dict[str, str]) -> None:
-    """An insert's card in the grid: its type, length and what it should show. Nothing is generated for it."""
-    with st.container(border=True):
-        st.markdown(f":violet-badge[:material/movie: {type_names[shot['type']]} insert] · {shot['duration']} s")
-        st.caption(f"**{label}** · {excerpt(shot['action'], 280)}")
-        st.caption("Made or filmed elsewhere: upload its file on the Video page.")
-
-
-def render_grid(world: str, episode: str, script: Dict, price: Optional[float],
-                type_names: Dict[str, str]) -> List[Tuple[str, str]]:
+def render_grid(world: str, episode: str, script: Dict, price: Optional[float]) -> List[Tuple[str, str]]:
     """Every shot's final frame, scene by scene, two per row, with its words and a priced Generate or
     Regenerate button under each. Returns the ``(label, shot id)`` of the ones clicked."""
     clicked = []
@@ -72,7 +64,9 @@ def render_grid(world: str, episode: str, script: Dict, price: Optional[float],
             label = shot_label(scene, shot)
             with column:
                 if shot['insert']:
-                    render_insert(label, shot, type_names)
+                    if shot.get('card_path'):
+                        st.image(str(api.file_path(shot['card_path'])), width='stretch')
+                    st.caption(f"**{label}** · :violet-badge[{options_types()[shot['type']]} insert] · no frame to make")
                     continue
                 if shot.get('final_path'):
                     st.image(str(api.file_path(shot['final_path'])), width='stretch')
@@ -86,6 +80,10 @@ def render_grid(world: str, episode: str, script: Dict, price: Optional[float],
                 if button_col.button(f"{action} · {price_label(price)}", key=f"final_{shot['id']}", width='stretch'):
                     clicked.append((label, shot['id']))
     return clicked
+
+
+def options_types() -> Dict[str, str]:
+    return api.options()['shot_types']
 
 
 def render_sidebar(world: str, episode: str, script: Dict, options: Dict) -> str:
@@ -113,7 +111,7 @@ def main() -> None:
     episode = pick_episode(world, st.sidebar)
     if not episode:
         return
-    script = api.get(episode_url(world, episode))
+    script = draw_cards(world, episode, api.get(episode_url(world, episode)))
     options = api.options()
     provider = render_sidebar(world, episode, script, options)
     shots = shots_in_order(script)
@@ -144,7 +142,7 @@ def main() -> None:
     if script['needs_ids']:
         st.info("Some shots were added outside the app and are not shown. Reprocess the file on the Script page.")
 
-    clicked = render_grid(world, episode, script, price, options['shot_types'])
+    clicked = render_grid(world, episode, script, price)
     to_generate = missing if generate_all else clicked
     if to_generate:
         generate_shots(world, episode, to_generate, "frame", {'provider': provider})

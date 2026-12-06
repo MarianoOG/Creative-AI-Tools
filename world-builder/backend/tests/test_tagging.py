@@ -72,24 +72,3 @@ def test_no_key_fails_clearly(monkeypatch):
     else:
         raise AssertionError("expected an error")
 
-
-
-def test_type_is_asked_only_when_classifying(monkeypatch):
-    sent = []
-
-    def post(request):
-        sent.append(request)
-        if "type" in request["questions"]:
-            assert set(request["questions"]["type"]["criteria"]) == set(tagging.SHOT_TYPES)
-            return {"type": {"type": "choice", "choice": "footage", "confidence": 0.9, "probabilities": {}}}
-        return fake_post([])(request)
-    monkeypatch.setattr(tagging, "_post", post)
-    scenes = [{**SCENES[0], "tag": False, "shots": [
-        {**SCENES[0]["shots"][0], "tag": False, "classify": True},
-        {**SCENES[0]["shots"][1], "classify": True},
-    ]}]
-    result = tagging.tag(WORLD, scenes)
-    # Shot a: only its type. Shot b: its tags, two checklist groups and its type.
-    assert len(sent) == 5
-    assert result["shots"]["a"] == {"type": "footage"}
-    assert result["shots"]["b"]["type"] == "footage" and "missing" in result["shots"]["b"]

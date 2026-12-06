@@ -8,12 +8,12 @@ references the world does not have) and has Save and Discard. The views:
 - **Preview**: the screenplay as it reads, unsaved edits included.
 - **Breakdown**: one scene at a time (picked at the top): its locations, the
   characters and objects in it, then each shot's text (``Frame:`` and ``Animation:``; editable, saved one shot
-  at a time) beside its type (with mixed media on), characters, objects, clip length and checklist, as saved.
+  at a time) beside its type, characters, objects, length and checklist, as saved.
 
-**Mixed media**, in the sidebar, lets an episode mix animation with motion
-graphics and real footage: the text model says which each shot is, and the
-Breakdown can change it. Motion graphics and footage are inserts: nothing is
-generated for them; they keep their place and length in the timeline.
+A shot's type is animation (generated: a frame, then a video), motion graphics
+or footage. The last two are inserts: nothing is generated for them, they need
+no Frame: or Animation: line and have no checklist, and they keep their place
+and length in the timeline.
 
 The app's own notes (ids, tags, lengths) are kept in the file but never shown
 in the editor, so they cannot be deleted by accident. Save asks first, listing
@@ -67,9 +67,8 @@ CHEAT_SHEET = [
     ("Frame: is the still image the video starts from; Animation: is everything after it. No blank line "
      "between them, or they become two shots.", "Frame: Close on the lantern on the table.\n"
      "Animation: Its flame flickers. The camera pushes in slowly."),
-    ("With Mixed media on, an insert: a shot that is not animated. Say what it shows; it needs no Frame: or "
-     "Animation: line.", "Motion graphics: a map of the valley, a red line traced along the river."),
-    ("Real footage, filmed or found elsewhere", "Footage: a drone flies low over the real river at dawn."),
+    ("An insert (set its type to Motion graphics or Footage in Breakdown): one paragraph on what it shows, no "
+     "Frame: or Animation: line.", "Motion graphics: a map of the valley, a red line traced along the river."),
     ("Dialogue (right under the shot it belongs to)", "CHARACTER NAME\nWhat they say."),
     ("Dialogue with a parenthetical", "CHARACTER NAME\n(how they say it)\nWhat they say."),
     ("Voice over or off screen", "CHARACTER NAME (V.O.)\nWhat they say."),
@@ -164,8 +163,6 @@ def confirm_reprocess(world: str, episode: str) -> None:
         todo.append(f"tag {plural(plan['untagged_scenes'], 'scene')} and {plural(plan['untagged_shots'], 'shot')}")
     if plan['unchecked_shots']:
         todo.append(f"run the checklist on {plural(plan['unchecked_shots'], 'shot')}")
-    if plan.get('untyped_shots'):
-        todo.append(f"say what type {plural(plan['untyped_shots'], 'shot')} are")
     if not todo:
         st.success("Nothing to fill in: every scene and shot has its id, tags and checklist.")
         return
@@ -192,15 +189,6 @@ def render_sidebar(world: str, episode: str, view: Dict, ratios: List[str]) -> N
             help="Every frame of the episode uses this aspect ratio.",
             on_change=lambda: api.patch(url, json={'aspect_ratio': st.session_state[key]}),
         )
-        mixed_key = f"mixed_{world}_{episode}"
-        st.toggle(
-            "Mixed media", value=view['mixed_media'], key=mixed_key, on_change=save_mixed_media,
-            args=(world, episode, mixed_key),
-            help="Mix animation with motion graphics and real footage. The text model says which each shot is "
-                 "(change it in Breakdown). Motion graphics and footage are inserts: nothing is generated for "
-                 "them, they keep their place and length in the timeline, and you upload their file on the Video "
-                 "page. Off, every shot is animation.",
-        )
         if st.button("Reprocess file", icon=":material/sync:", width='stretch',
                      help="After editing script.fountain in another app: add missing ids, tags and checklists."):
             confirm_reprocess(world, episode)
@@ -218,22 +206,6 @@ def render_sidebar(world: str, episode: str, view: Dict, ratios: List[str]) -> N
                     st.session_state.drafts.pop((world, episode), None)
                     st.session_state.script_revision += 1
                     notify('success', "Restored the version.")
-
-
-def save_mixed_media(world: str, episode: str, key: str) -> None:
-    """Turn mixed media on or off. Turning it on asks the text model the type of every shot that has none yet."""
-    try:
-        result = api.patch(episode_url(world, episode), json={'mixed_media': st.session_state[key]})
-    except api.ApiError as exc:
-        st.session_state.notice = ('error', f"Could not change mixed media: {exc}")
-        return
-    st.session_state.script_revision += 1
-    if result.get('warning'):
-        st.session_state.notice = ('warning', result['warning'])
-    elif st.session_state[key]:
-        inserts = sum(1 for scene in result['scenes'] for shot in scene['shots'] if shot['insert'])
-        st.session_state.notice = ('success', f"Mixed media on: {plural(inserts, 'insert')} found. Check each "
-                                   "shot's type in Breakdown.")
 
 
 def unsaved_text(world: str, episode: str, view: Dict) -> str:
@@ -424,15 +396,6 @@ def save_shot(world: str, episode: str, view: Dict, block: tuple, key: str) -> N
         st.toast("Saved the shot and checked it again.", icon=":material/check:")
 
 
-def type_picker(world: str, episode: str, shot: Dict, type_names: Dict[str, str], key: str) -> None:
-    """What kind of shot this is. Set here, the text model leaves it alone from then on."""
-    kinds = list(type_names)
-    st.selectbox("Type", kinds, index=kinds.index(shot['type']), format_func=type_names.get, key=key,
-                 help="Set by the text model when the shot is saved, until you pick one here. Motion graphics and "
-                      "footage are inserts: nothing is generated for them.",
-                 on_change=save_tags, args=(world, episode, f"shots/{shot['id']}", 'type', key))
-
-
 def render_shot(world: str, episode: str, view: Dict, scene: Dict, shot: Dict, names: Dict, durations: List[int],
                 checklist: Dict, prefix: str, blocks: Dict, unsaved: bool, type_names: Dict[str, str]) -> None:
     """One shot: its text, editable, on the left; what was recognized in it and its checklist on the right."""
@@ -464,8 +427,12 @@ def render_shot(world: str, episode: str, view: Dict, scene: Dict, shot: Dict, n
             if not shot['id']:
                 st.caption("Save or reprocess to tag this shot.")
                 return
-            if view['mixed_media']:
-                type_picker(world, episode, shot, type_names, f"{prefix}_{shot['id']}_type")
+            key = f"{prefix}_{shot['id']}_type"
+            kinds = list(type_names)
+            st.selectbox("Type", kinds, index=kinds.index(shot['type']), format_func=type_names.get, key=key,
+                         help="Animation is generated: a frame, then a video. Motion graphics and footage are "
+                              "inserts, made elsewhere: a card holds their place in the timeline.",
+                         on_change=save_tags, args=(world, episode, f"shots/{shot['id']}", 'type', key))
             for field in ('characters', 'objects'):
                 key = f"{prefix}_{shot['id']}_{field}"
                 tag_picker(field.capitalize(), names[field], shot[field], key,
@@ -473,12 +440,13 @@ def render_shot(world: str, episode: str, view: Dict, scene: Dict, shot: Dict, n
             key = f"{prefix}_{shot['id']}_duration"
             st.selectbox(
                 "Length", durations, index=durations.index(shot['duration']), format_func=lambda s: f"{s} s",
-                key=key, help="The clip's length on the Video page (an insert's slot in the timeline).",
+                key=key, help="The shot's length in the timeline. A video renders at the model's shortest length "
+                               "that fits, and the editor trims it to this.",
                 on_change=save_tags, args=(world, episode, f"shots/{shot['id']}", 'duration', key),
             )
             if shot['insert']:
-                st.caption(":material/movie: An insert: nothing is generated, so there is no checklist. Its file is "
-                           "made elsewhere and uploaded on the Video page.")
+                st.caption(":material/movie: An insert: nothing is generated, so there is no checklist. A card holds "
+                           "its place in the timeline until its file is made.")
             else:
                 render_checklist(shot, checklist)
 
