@@ -18,8 +18,8 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://localhost:8000").rstrip("/")
 #: Defaults to ``data/`` at the repository root, where a local backend writes.
 DATA_DIR = Path(os.environ.get("DATA_DIR") or Path(__file__).resolve().parents[2] / "data")
 
-#: Generous: a generate request waits for the image renders, which can take minutes.
-TIMEOUT = 600
+#: Generous: a generate request waits for the render, and a long video can take over twenty minutes.
+TIMEOUT = 1800
 
 
 class ApiError(Exception):

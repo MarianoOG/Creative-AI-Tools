@@ -47,7 +47,7 @@ reference images it was made with.
 - `fountain.py`: reading Fountain screenplays, the app's hidden notes, the linter and the preview. No I/O.
 - `sync.py`: carrying scene and shot ids from the saved script to an edited one, and the change summary. No I/O.
 - `tagging.py`: tags and the checklist from TypeSafe's Jev model, as small yes/no questions.
-- `video.py`: shot videos (Runware MiniMax H3 Fast) and their prompt.
+- `video.py`: shot videos (Runware MAGI-2, MiniMax H3 Fast or Gemini Omni Flash 1.2) and their prompt.
 
 The HTTP API is in `app/routers/`. The one key (`RUNWARE_API_KEY`) goes in
 `backend/.env`.
@@ -74,7 +74,7 @@ data/assets/
 
 New files are named `{uuid8}-{name}-{variation}` (final frames: `{uuid8}-{shot id}-final`). Every
 render gets a new uuid, so nothing is overwritten. New renders are JPEG (older
-OpenAI ones are PNG); assets are 2K, final frames 1K (the size of the 768p video).
+OpenAI ones are PNG); assets are 2K, final frames about 1080p (the size of the MAGI-2 video).
 
 The files decide what exists: an image that no `world.json` or `episode.json`
 entry points at is an orphan and is never shown. Removing an asset, a variation
@@ -215,7 +215,8 @@ second click never pays twice. Each image is rendered by one
   ones already made are kept and the failure comes back as a `warning`.
 - **final frames**: the shot endpoint, with `{"provider": "nano-banana"}` (any of the models)
   (the episode's last one when left out), renders the shot's finished, fully
-  detailed frame at 1K (1360×768 landscape, the size of the 768p video it becomes) in the episode's
+  detailed frame at about 1080p (the size of the 1080p video it becomes: 1920×1088 landscape for the GPT models
+  and Klein, whose sides are multiples of 16; the 2K preset for Nano Banana and FLUX 3, which have no 1080p one) in the episode's
   aspect ratio (landscape, square, portrait or panorama: the same `ASPECT_RATIOS` locations use),
   with the GPT models at medium quality. It is sent the image of every character
   and object tagged on the shot and every location tagged on its scene (as designs to reproduce,
@@ -224,8 +225,11 @@ second click never pays twice. Each image is rendered by one
   Regenerating points `final` at the new image.
 - **shot videos**: `POST /worlds/{world}/episodes/{episode}/shots/{shot}/video`
   animates the shot's final frame with one of Runware's video models, for the shot's clip length:
-  MiniMax H3 Fast (`minimax:h3@fast`) at 768p, 5 to 15 s, or Gemini Omni Flash 1.2
-  (`google:gemini@omni-flash-1.2`) at 720p, up to 10 s from a frame (it refuses a longer shot). The body's
+  MAGI-2 (`sandai:magi@2`, the default) at 1080p, any length from 4 to 30 s, sent the width and height it
+  lists for the episode's aspect ratio (1920×1080 landscape, 1440×1440 square, 1080×1920 portrait, 2206×946
+  panorama, its widest); MiniMax H3 Fast (`minimax:h3@fast`) at 768p, 5, 6, 8, 10 or 15 s; or Gemini Omni
+  Flash 1.2 (`google:gemini@omni-flash-1.2`) at 720p, 5, 6, 8 or 10 s from a frame. A length the model
+  does not render is refused. The body's
   `model` picks it (a key of `video.VIDEO_MODELS`); left out, the episode's last one is used, and it is
   kept on the episode (`video_model` in `episode.json`, also set with `PATCH`). The frame is sent as the first frame; the prompt is the shot's text (as for its
   final frame), the world's style, and a direction to keep the frame's designs and style, to move the

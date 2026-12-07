@@ -188,7 +188,7 @@ def test_episodes_are_listed_newest_first(world):
 
 def test_the_video_model_is_kept_per_episode(world):
     episode = story.create_episode(world, "Pilot")
-    assert story.read_episode(world, episode)["video_model"] == "minimax-h3-fast"
+    assert story.read_episode(world, episode)["video_model"] == "magi-2"
     story.set_settings(world, episode, video_model="gemini-omni-flash-1.2")
     assert story.read_episode(world, episode)["video_model"] == "gemini-omni-flash-1.2"
     with pytest.raises(ValueError):

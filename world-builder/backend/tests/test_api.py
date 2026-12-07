@@ -28,7 +28,7 @@ def test_episode_routes(monkeypatch):
 
     patched = client.patch(f"{base}/{name}/shots/{shots[0]['id']}", json={"duration": 10}).json()
     assert patched["scenes"][0]["shots"][0]["duration"] == 10
-    assert client.patch(f"{base}/{name}/shots/{shots[0]['id']}", json={"duration": 7}).status_code == 400
+    assert client.patch(f"{base}/{name}/shots/{shots[0]['id']}", json={"duration": 31}).status_code == 400
     assert client.patch(f"{base}/{name}", json={"aspect_ratio": "square"}).json()["aspect_ratio"] == "square"
     assert client.get(f"{base}/{name}/versions").json()["versions"]
     assert client.post(f"{base}/{name}/shots/nope/generate").status_code == 404

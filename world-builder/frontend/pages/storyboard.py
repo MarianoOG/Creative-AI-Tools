@@ -9,7 +9,7 @@ when the shot changed after its frame was made, and a Generate or Regenerate
 button with its price (this world's average logged cost for the model, else a
 rough list price).
 
-A final frame is the finished image of a shot, rendered once by one of the Runware image models at 1K (the video's size) from
+A final frame is the finished image of a shot, rendered once by one of the Runware image models at about 1080p (the video's size) from
 the shot's text and the designs of everything tagged on it (and the locations
 tagged on its scene), in the world's style. Each one can be regenerated on its own (there is no "regenerate all": it
 costs too much to be one click away); the old file stays on disk.
