@@ -6,8 +6,8 @@ Files are written to the folder the caller passes (an asset-type folder, or a
 shot folder for final frames) as ``{uuid8}-{label}``, as JPEG. Characters and
 objects render at 2K and high quality; a location renders as one wide 3:1
 panorama of the whole place, which final frames crop into whatever angle a shot
-needs. Final frames render at about 1080p (the size of the MAGI-2 video they
-become; the nearest each model takes), the GPT models at medium quality. Every render gets a new uuid, so nothing is ever
+needs. Final frames render at 1K (the video models upscale them), the
+GPT models at medium quality. Every render gets a new uuid, so nothing is ever
 overwritten. Runware reports what each task billed, so every logged cost is exact.
 """
 
@@ -56,11 +56,9 @@ MODELS: Dict[str, Dict[str, Any]] = {
 #: The name each model shows in the forms.
 PROVIDERS = {key: model["label"] for key, model in MODELS.items()}
 DEFAULT_PROVIDER = "nano-banana"
-#: Rough USD per final frame (1080p), shown on the Storyboard until the world's cost log has real ones.
-#: Nano Banana and FLUX 3 are their 2K list prices; GPT and Klein are billed by use, so theirs are 1K runs
-#: scaled by area.
-PRICE_ESTIMATES = {"gpt-image-sunburst": 0.14, "gpt-image-flare": 0.34, "nano-banana": 0.05, "flux-3": 0.10,
-                   "flux-3-klein": 0.008}
+#: Rough USD per final frame (1K), shown on the Storyboard until the world's cost log has real ones.
+PRICE_ESTIMATES = {"gpt-image-sunburst": 0.07, "gpt-image-flare": 0.17, "nano-banana": 0.034, "flux-3": 0.048,
+                   "flux-3-klein": 0.004}
 #: The models a final frame can use (all of them), and the default one.
 FINAL_PROVIDERS = tuple(PROVIDERS)
 DEFAULT_FINAL_PROVIDER = "nano-banana"
@@ -72,29 +70,23 @@ ASPECT_RATIOS = {"landscape": "16:9", "square": "1:1", "portrait": "9:16", "pano
 #: Model family -> resolution -> ratio -> (width, height). The GPT models take any size (sides
 #: divisible by 16, 1:3 to 3:1); Nano Banana only the sizes its table lists, and no 3:1 (its
 #: "3:1" is 21:9); FLUX 3 Image likewise (its presets, 21:9 again); FLUX 3 Klein takes
-#: any size up to 4096 a side (multiples of 16). "1080p" is for final frames: the 1080p video's size
-#: rounded up to multiples of 16 where the model takes any size, and its 2K presets where it has no
-#: 1080p one.
+#: any size up to 4096 a side (multiples of 16). Final frames use 1K; the video models upscale them.
 SIZES: Dict[str, Dict[str, Dict[str, tuple[int, int]]]] = {
     "gpt": {
         "2K": {"16:9": (2048, 1152), "1:1": (2048, 2048), "9:16": (1152, 2048), "3:1": (3072, 1024)},
         "1K": {"16:9": (1360, 768), "1:1": (1024, 1024), "9:16": (768, 1360), "3:1": (1776, 592)},
-        "1080p": {"16:9": (1920, 1088), "1:1": (1440, 1440), "9:16": (1088, 1920), "3:1": (2208, 944)},
     },
     "nano-banana": {
         "2K": {"16:9": (2752, 1536), "1:1": (2048, 2048), "9:16": (1536, 2752), "3:1": (3168, 1344)},
         "1K": {"16:9": (1376, 768), "1:1": (1024, 1024), "9:16": (768, 1376), "3:1": (1584, 672)},
-        "1080p": {"16:9": (2752, 1536), "1:1": (2048, 2048), "9:16": (1536, 2752), "3:1": (3168, 1344)},
     },
     "flux-3": {
         "2K": {"16:9": (2736, 1536), "1:1": (2048, 2048), "9:16": (1536, 2736), "3:1": (3136, 1344)},
         "1K": {"16:9": (1360, 768), "1:1": (1024, 1024), "9:16": (768, 1360), "3:1": (1568, 672)},
-        "1080p": {"16:9": (2736, 1536), "1:1": (2048, 2048), "9:16": (1536, 2736), "3:1": (3136, 1344)},
     },
     "flux-3-klein": {
         "2K": {"16:9": (2048, 1152), "1:1": (2048, 2048), "9:16": (1152, 2048), "3:1": (3072, 1024)},
         "1K": {"16:9": (1360, 768), "1:1": (1024, 1024), "9:16": (768, 1360), "3:1": (1776, 592)},
-        "1080p": {"16:9": (1920, 1088), "1:1": (1440, 1440), "9:16": (1088, 1920), "3:1": (2208, 944)},
     },
 }
 
@@ -103,7 +95,7 @@ QUALITY: dict[str, tuple[str, Optional[str]]] = {
     "low": ("low", None),
     "medium": ("medium", None),
     "high": ("high", "high"),
-    # Final frames: GPT at medium (enough for a 1080p video, and much cheaper), Nano Banana unchanged.
+    # Final frames: GPT at medium (enough for the video, and much cheaper), Nano Banana unchanged.
     "frame": ("medium", "high"),
 }
 
@@ -112,9 +104,9 @@ QUALITY: dict[str, tuple[str, Optional[str]]] = {
 ASSET_ASPECT_RATIO = "landscape"
 ASSET_QUALITY = "high"
 ASSET_RESOLUTION = "2K"
-#: Final frames only feed the video, so they render at its size.
+#: Final frames only feed the video, which upscales them, so 1K is enough.
 FINAL_QUALITY = "frame"
-FINAL_RESOLUTION = "1080p"
+FINAL_RESOLUTION = "1K"
 
 _EXTENSIONS = {"PNG": ".png", "JPEG": ".jpg", "WEBP": ".webp"}
 

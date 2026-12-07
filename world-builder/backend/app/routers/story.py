@@ -229,7 +229,7 @@ def _shot(world: str, episode: str, shot: str) -> tuple[Dict, Dict, Dict, Option
 def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame] = None) -> Dict:
     """Render a shot's final frame, replacing the one it had (whose file stays on disk).
 
-    It uses one of the Runware image models (the GPT ones at medium quality) at about 1080p, the size of the video, in the episode's
+    It uses one of the Runware image models (the GPT ones at medium quality) at 1K, in the episode's
     aspect ratio and the world's style. It is sent the design of every character and object tagged on the
     shot and every location tagged on its scene, their names (and descriptions only for those with no image), and the scene's heading and summary and
     the shot's ``Frame:`` text (not its ``Animation:`` text or its dialogue), and told to draw the shot's first

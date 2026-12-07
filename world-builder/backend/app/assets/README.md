@@ -74,7 +74,7 @@ data/assets/
 
 New files are named `{uuid8}-{name}-{variation}` (final frames: `{uuid8}-{shot id}-final`). Every
 render gets a new uuid, so nothing is overwritten. New renders are JPEG (older
-OpenAI ones are PNG); assets are 2K, final frames about 1080p (the size of the MAGI-2 video).
+OpenAI ones are PNG); assets are 2K, final frames 1K (the video models upscale them).
 
 The files decide what exists: an image that no `world.json` or `episode.json`
 entry points at is an orphan and is never shown. Removing an asset, a variation
@@ -215,8 +215,7 @@ second click never pays twice. Each image is rendered by one
   ones already made are kept and the failure comes back as a `warning`.
 - **final frames**: the shot endpoint, with `{"provider": "nano-banana"}` (any of the models)
   (the episode's last one when left out), renders the shot's finished, fully
-  detailed frame at about 1080p (the size of the 1080p video it becomes: 1920×1088 landscape for the GPT models
-  and Klein, whose sides are multiples of 16; the 2K preset for Nano Banana and FLUX 3, which have no 1080p one) in the episode's
+  detailed frame at 1K (1360×768 landscape; the video models upscale it) in the episode's
   aspect ratio (landscape, square, portrait or panorama: the same `ASPECT_RATIOS` locations use),
   with the GPT models at medium quality. It is sent the image of every character
   and object tagged on the shot and every location tagged on its scene (as designs to reproduce,

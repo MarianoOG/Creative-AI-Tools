@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from app.assets import generation, library
-from app.assets.generation import FINAL_RESOLUTION, SIZES, image_size, runware_task
+from app.assets.generation import image_size, runware_task
 from app.assets.prompt_manager import build_prompt
 from app.assets.worlds import create_world
 from app.main import app
@@ -139,12 +139,3 @@ def test_magi_renders_the_episode_size_and_the_others_a_resolution(monkeypatch, 
     video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=5, model="minimax-h3-fast")
     assert sent[0]["resolution"] == "768p" and "width" not in sent[0]
 
-
-def test_final_frames_render_at_about_1080p():
-    assert FINAL_RESOLUTION == "1080p"
-    assert image_size("gpt-image-flare", "landscape", FINAL_RESOLUTION) == (1920, 1088)
-    assert image_size("flux-3-klein", "portrait", FINAL_RESOLUTION) == (1088, 1920)
-    assert image_size("nano-banana", "landscape", FINAL_RESOLUTION) == (2752, 1536)  # no 1080p preset: 2K
-    assert image_size("flux-3", "square", FINAL_RESOLUTION) == (2048, 2048)
-    for family in SIZES.values():
-        assert all(side % 16 == 0 for size in family["1080p"].values() for side in size)
