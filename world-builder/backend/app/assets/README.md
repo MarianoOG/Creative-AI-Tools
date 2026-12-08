@@ -210,6 +210,8 @@ Keys from older versions (`dur`, `type`) are read and dropped on the next save.
   to any of them flags the video. Renaming or deleting an asset rewrites the
   tags in every script (a renamed character's dialogue cues too) without making
   frames or clips stale: the asset is the same one.
+- **Unknown tags**: a tag naming an asset the world does not have is listed in the piece's `unknown_tags` (its
+  scene or shot, field and name), apart from the script's `problems` (who speaks without being a character).
 - **Unlinked**: a shot's or clip's entry stays in `piece.json` when it leaves
   the script, so restoring an older version (`POST .../versions/restore`) links
   its files again.
@@ -229,7 +231,7 @@ changes its description or picks its preferred variation. `POST
 `POST /worlds/{world}/pieces/{piece}/shots/{shot}/generate`
 wait for the render and return the result. A render that is already running
 (the same variation, the same shot's frame or the same clip) is refused with 409, so a
-second click never pays twice. Each image is rendered by one
+second click never pays twice. `GET /worlds/{world}/renders` lists what is rendering in a world now (frames, clips, checks and asset variations), each with how long it has run; nothing is queued. Each image is rendered by one
 `provider` (`gpt-image-sunburst`, `gpt-image-flare`, `nano-banana`, `flux-3` or `flux-3-klein`).
 
 - **style**: always the world's style; generation is refused while it is

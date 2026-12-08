@@ -350,6 +350,8 @@ def _view(world: str, piece: str, text: str, meta: Dict) -> Dict:
     known = {key: {asset["name"] for asset in world_data[folder]} for key, folder in TAG_FOLDERS.items()}
     images = {asset_type: reference_paths(world, asset_type) for asset_type in REFERENCE_TYPES}
     problems: List[Dict[str, Any]] = []
+    #: Tags naming an asset the world does not have (deleted, or written by hand): fixed on the Storyboard.
+    unknown_tags: List[Dict[str, Any]] = []
     seen: set = set()
 
     def unique(note: Dict) -> Optional[str]:
@@ -372,7 +374,8 @@ def _view(world: str, piece: str, text: str, meta: Dict) -> Dict:
         }
         for name in scene["locations"]:
             if name.split(":")[0] not in known["loc"]:
-                problems.append({"line": raw_scene["line"], "message": f"Location {name!r} is not in this world."})
+                unknown_tags.append({"scope": "scene", "id": scene["id"], "label": f"scene {scene_number}",
+                                     "field": "locations", "name": name})
         for shot_number, raw_shot in enumerate(raw_scene["shots"], start=1):
             shot_note = raw_shot["note"]
             shot_id = unique(shot_note)
@@ -401,8 +404,8 @@ def _view(world: str, piece: str, text: str, meta: Dict) -> Dict:
             for key, field in (("chars", "characters"), ("objs", "objects")):
                 for name in shot[field]:
                     if name.split(":")[0] not in known[key]:
-                        problems.append({"line": raw_shot["end"], "message": f"{field[:-1].capitalize()} {name!r} is "
-                                         "not in this world."})
+                        unknown_tags.append({"scope": "shot", "id": shot_id, "field": field, "name": name,
+                                             "label": f"shot {scene_number}.{shot_number}"})
             for line in raw_shot["dialogue"]:
                 if line["character"] not in known["chars"]:
                     problems.append({"line": raw_shot["end"], "message": f"{line['cue']} speaks but is not a "
@@ -437,6 +440,7 @@ def _view(world: str, piece: str, text: str, meta: Dict) -> Dict:
         "clips": clips,
         "lint": parsed["lint"],
         "problems": _dedupe(problems),
+        "unknown_tags": unknown_tags,
         "needs_ids": needs_ids,
         "unlinked": [entry for entry in unlinked if entry["final_path"]],
     }

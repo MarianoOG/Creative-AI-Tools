@@ -28,8 +28,9 @@ import streamlit as st
 import api
 from shared.state import show_notice
 from shared.story import (
-    asset_names, build_zip, excerpt, frame_files, generate_frames, location_picker, md, pick_piece, piece_url,
-    price_label, render_check, run_check, save_setting, shot_label, shots_in_order, tag_picker,
+    active_renders, asset_names, build_zip, excerpt, frame_files, generate_frames, location_picker, md, pick_piece,
+    piece_url, price_label, render_activity, render_check, render_key, run_check, save_setting, shot_label,
+    shots_in_order, tag_picker,
 )
 from shared.ui import grid, plural, top_bar
 from shared.worlds import render_world_switcher
@@ -63,8 +64,9 @@ def render_frame_checks(shot: Dict, options: Dict) -> None:
 
 
 def render_shot(world: str, piece: str, view: Dict, scene: Dict, shot: Dict, names: Dict, options: Dict,
-                price: Optional[float], prefix: str) -> bool:
-    """One shot's frame, words, tags and button. Returns whether its button was clicked."""
+                price: Optional[float], prefix: str, provider: str, busy: set) -> None:
+    """One shot's frame, words, tags and button. A click renders it right there, so its progress shows under the
+    button; a frame already rendering (from another tab) says so instead."""
     label = shot_label(scene, shot)
     if shot.get('final_path'):
         st.image(str(api.file_path(shot['final_path'])), width='stretch')
@@ -88,12 +90,15 @@ def render_shot(world: str, piece: str, view: Dict, scene: Dict, shot: Dict, nam
     if shot['final_stale']:
         warning_col.warning("The shot changed after this frame.", icon=":material/sync_problem:")
     action = "Regenerate" if shot.get('final_path') else "Generate"
-    return button_col.button(f"{action} · {price_label(price)}", key=f"final_{shot['id']}", width='stretch')
+    if ("frame", shot['id']) in busy:
+        st.info("Rendering this frame. The page reloads when it is done.", icon=":material/progress_activity:")
+    elif button_col.button(f"{action} · {price_label(price)}", key=f"final_{shot['id']}", width='stretch'):
+        generate_frames(world, piece, [(label, shot['id'])], provider)
 
 
 def render_scene(world: str, piece: str, view: Dict, scene: Dict, names: Dict, options: Dict,
-                 price: Optional[float], prefix: str) -> List[Tuple[str, str]]:
-    """A scene's heading, location and (in a still piece) its Check, then its shots. Returns the clicked shots."""
+                 price: Optional[float], prefix: str, provider: str, busy: set) -> None:
+    """A scene's heading, location and (in a still piece) its Check, then its shots."""
     shots = [shot for shot in scene['shots'] if shot['id']]
     st.subheader(f"{scene['number']}. {md(scene['heading'])}")
     if scene.get('summary'):
@@ -106,18 +111,17 @@ def render_scene(world: str, piece: str, view: Dict, scene: Dict, names: Dict, o
     if view['type'] == "still" and scene['id'] and shots:
         with check_col:
             current = scene['check'] is not None
-            if st.button("Check again" if current else "Check scene", icon=":material/fact_check:",
+            if ("check", scene['id']) in busy:
+                st.info("Checking this scene...", icon=":material/progress_activity:")
+            elif st.button("Check again" if current else "Check scene", icon=":material/fact_check:",
                          key=f"check_{scene['id']}", type="secondary" if current else "primary",
                          help="Before drawing: Jev tags the scene and says what each shot leaves out; Gemini lists "
                               "missing assets and what to make elsewhere. It only adds tags."):
                 run_check(world, piece, "scenes", scene['id'], f"scene {scene['number']}")
             render_check(scene['check'], [], options['elsewhere_kinds'], "scene")
-    clicked = []
     for column, shot in grid(shots, FRAME_COLUMNS):
         with column:
-            if render_shot(world, piece, view, scene, shot, names, options, price, prefix):
-                clicked.append((shot_label(scene, shot), shot['id']))
-    return clicked
+            render_shot(world, piece, view, scene, shot, names, options, price, prefix, provider, busy)
 
 
 def render_sidebar(world: str, piece: str, view: Dict, options: Dict) -> str:
@@ -138,6 +142,40 @@ def render_sidebar(world: str, piece: str, view: Dict, options: Dict) -> str:
             help="A zip of every frame, named in story order." if files else "No frames yet.",
         )
     return provider
+
+
+def remove_tags(world: str, piece: str, view: Dict, tags: List[Dict]) -> None:
+    """Take ``tags`` (entries of the piece's ``unknown_tags``) off their scenes and shots."""
+    current = {('scene', scene['id']): scene for scene in view['scenes']}
+    current.update({('shot', shot['id']): shot for scene in view['scenes'] for shot in scene['shots']})
+    gone: Dict[Tuple[str, str, str], set] = {}
+    for tag in tags:
+        gone.setdefault((tag['scope'], tag['id'], tag['field']), set()).add(tag['name'])
+    try:
+        for (scope, unit, field), names in gone.items():
+            kept = [name for name in current[(scope, unit)][field] if name not in names]
+            api.patch(f"{piece_url(world, piece)}/{scope}s/{unit}", json={field: kept})
+    except api.ApiError as exc:
+        st.session_state.notice = ('error', f"Could not remove the tags: {exc}")
+
+
+def render_unknown_tags(world: str, piece: str, view: Dict) -> None:
+    """Tags naming an asset the world does not have (deleted, renamed outside the app, or a mistake): each with
+    Remove, and Remove all."""
+    tags = [tag for tag in view.get('unknown_tags', []) if tag['id']]
+    if not tags:
+        return
+    with st.container(border=True):
+        head_col, all_col = st.columns([4, 1], vertical_alignment='center')
+        head_col.markdown(f":orange[:material/label_off:] **{plural(len(tags), 'tag')} not in this world.** Create "
+                          "the asset on the World page, or remove the tag.")
+        all_col.button("Remove all", key=f"untag_all_{piece}", width='stretch',
+                       on_click=remove_tags, args=(world, piece, view, tags))
+        for index, tag in enumerate(tags):
+            text_col, button_col = st.columns([4, 1], vertical_alignment='center')
+            text_col.markdown(f"{tag['label'].capitalize()} · {tag['field'][:-1]} **{md(tag['name'])}**")
+            button_col.button("Remove", key=f"untag_{piece}_{index}", width='stretch',
+                              on_click=remove_tags, args=(world, piece, view, [tag]))
 
 
 def main() -> None:
@@ -165,7 +203,12 @@ def main() -> None:
             f"Generate {plural(len(missing), 'frame')} · {total}" if missing else "Every shot has a frame",
             type="primary", width='stretch', disabled=not missing, icon=":material/auto_awesome:",
         )
+        # Inside the bar, which stays on screen: the progress of "Generate all" shows right under its button.
+        progress = st.container()
+    if generate_all:
+        generate_frames(world, piece, missing, provider, progress)
     show_notice()
+    render_activity(world, piece)
     if not shots:
         st.info("This piece has no shots yet. Write them on the Script page.")
         return
@@ -177,13 +220,11 @@ def main() -> None:
 
     names = asset_names(world)
     prefix = f"board_{world}_{piece}"
-    clicked = []
+    render_unknown_tags(world, piece, view)
+    busy = {render_key(render)[1:] for render in active_renders(world, piece)}
     for scene in view['scenes']:
         if any(shot['id'] for shot in scene['shots']):
-            clicked += render_scene(world, piece, view, scene, names, options, price, prefix)
-    to_generate = missing if generate_all else clicked
-    if to_generate:
-        generate_frames(world, piece, to_generate, provider)
+            render_scene(world, piece, view, scene, names, options, price, prefix, provider, busy)
 
 
 main()

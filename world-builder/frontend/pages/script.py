@@ -177,7 +177,8 @@ def render_sidebar(world: str, piece: str, view: Dict, options: Dict) -> None:
             confirm_reprocess(world, piece)
         versions = api.get(f"{url}/versions")['versions']
         with st.popover("Versions", icon=":material/history:", width='stretch', disabled=not versions):
-            st.caption("The script as it was before each save, newest first.")
+            st.caption("The script as it was before each save, newest first. Restoring one links the frames of "
+                       "the shots it brings back.")
             chosen = st.selectbox("Version", [v['name'] for v in versions],
                                   format_func=lambda name: next(v['saved_at'] for v in versions if v['name'] == name)
                                   .replace("T", " ").replace("+00:00", " UTC"))
@@ -197,20 +198,22 @@ def unsaved_text(world: str, piece: str, view: Dict) -> str:
 
 
 def render_checks(lint: List[Dict], problems: List[Dict], text: str, column) -> None:
-    """One button that opens the syntax problems (in the editor's text) and the references the world lacks (saved)."""
+    """One button that opens the script's problems: its syntax (in the editor's text) and who speaks without being
+    a character of the world (as saved). Tags are not written here: an unknown one is fixed on the Storyboard."""
     count = len(lint) + len(problems)
     if not count:
-        column.caption(":material/check: Syntax OK", help="No syntax problems, and every name is in this world.")
+        column.caption(":material/check: Script OK", help="No syntax problems, and everyone who speaks is a "
+                       "character of this world.")
         return
     lines = text.split("\n")
-    with column.popover(f"{plural(count, 'syntax problem')}", icon=":material/warning:", width='stretch'):
+    with column.popover(plural(count, 'problem'), icon=":material/warning:", width='stretch'):
         if lint:
             st.markdown("**Syntax**")
             for item in lint:
                 quoted = excerpt(lines[item['line']], 60) if item['line'] < len(lines) else ""
                 st.markdown(f"- Line {item['line'] + 1} `{quoted}`: {item['message']}")
         if problems:
-            st.markdown("**Not in this world** (as saved)")
+            st.markdown("**Characters** (as saved)")
             for problem in problems:
                 st.markdown(f"- Line {problem['line'] + 1}: {problem['message']}")
 
@@ -295,13 +298,11 @@ def render_cheat_sheet() -> None:
 
 
 def render_notices(view: Dict) -> None:
-    """Missing ids and unlinked files, which need a step from the sidebar."""
+    """Missing ids, which need a step from the sidebar. (Removed shots' frames are warned about before the save, and
+    can be linked again from Versions: no lasting notice.)"""
     if view['needs_ids']:
         st.info(f"{plural(view['needs_ids'], 'scene or shot')} in the file have no id yet (added in another app?). "
                 "Use **Reprocess file** in the sidebar.", icon=":material/sync:")
-    if view['unlinked']:
-        st.info(f"{plural(len(view['unlinked']), 'removed shot')} still have frames on disk. Restore an "
-                "older version from **Versions** in the sidebar to link them again.", icon=":material/link_off:")
 
 
 def main() -> None:

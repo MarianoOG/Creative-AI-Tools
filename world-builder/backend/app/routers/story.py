@@ -165,7 +165,8 @@ def check_clip(world: str, piece: str, clip: str) -> Dict:
     assets the world is missing and what to build elsewhere. A clip renders only after a check of its current text."""
     check_world(world)
     _exists(world, piece, story.find_clip, clip)
-    with rendering([(world, piece, clip, "check")], "This clip's check"), provider_errors("check"):
+    with rendering([(world, piece, clip, "check")], "This clip's check", world=world, piece=piece, kind="check",
+                   unit=clip), provider_errors("check"):
         return call(story.check, world, piece, "clip", clip)
 
 
@@ -175,7 +176,8 @@ def check_scene(world: str, piece: str, scene: str) -> Dict:
     the assets the world is missing and what to build elsewhere."""
     check_world(world)
     _exists(world, piece, story.find_scene, scene)
-    with rendering([(world, piece, scene, "check")], "This scene's check"), provider_errors("check"):
+    with rendering([(world, piece, scene, "check")], "This scene's check", world=world, piece=piece, kind="check",
+                   unit=scene), provider_errors("check"):
         return call(story.check, world, piece, "scene", scene)
 
 
@@ -276,7 +278,9 @@ def generate_shot(world: str, piece: str, shot: str, body: Optional[FinalFrame] 
         description += "\n\nReference images, in order:\n" + "\n".join(
             f"{number}. {label}" for number, label in enumerate(labels, start=1)
         )
-    with rendering([(world, piece, shot, "final")], "This shot's frame"), provider_errors(provider):
+    label = f"Shot {scene_data['number']}.{shot_data['number']}'s frame"
+    with rendering([(world, piece, shot, "final")], label, world=world, piece=piece, kind="frame", unit=shot), \
+            provider_errors(provider):
         path = generate_image(
             world, "final", f"{shot}-final", description, style, story.shots_dir(world, piece),
             provider=provider, references=references, clause="final", aspect_ratio=view["aspect_ratio"],
@@ -310,7 +314,9 @@ def generate_clip(world: str, piece: str, clip: str) -> Dict:
     view = call(story.read_piece, world, piece)
     paths = [resolve(ref["path"]) for ref in clip_data["references"]]
     labels = [ref["label"] for ref in clip_data["references"]]
-    with rendering([(world, piece, clip, "video")], "This clip's video"), provider_errors("runware"):
+    label = f"Clip {clip_data['number']} ({clip_data['title']}, {clip_data['duration']} s)"
+    with rendering([(world, piece, clip, "video")], label, world=world, piece=piece, kind="video", unit=clip), \
+            provider_errors("runware"):
         path = video.generate_video(
             world, f"{clip}-clip", clip_data["prompt_text"], labels, paths, style, story.clips_dir(world, piece),
             duration=clip_data["duration"], ratio=ASPECT_RATIOS[view["aspect_ratio"]],

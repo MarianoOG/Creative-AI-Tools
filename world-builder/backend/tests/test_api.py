@@ -74,3 +74,14 @@ def test_options_name_the_clip_model_and_checks():
     assert options["piece_types"] == {"video": "Video", "still": "Still"}
     assert options["video"]["durations"][0] == 4 and options["video"]["durations"][-1] == 30
     assert options["video"]["max_references"] == 10 and options["clip_checks"] and options["elsewhere_kinds"]
+
+
+def test_renders_in_progress_are_listed_per_world():
+    from app.routers.common import rendering
+    world = create_world(f"w{uuid.uuid4().hex[:8]}", style="flat")
+    assert client.get(f"/worlds/{world}/renders").json() == {"renders": []}
+    with rendering([(world, "pilot", "c1", "video")], "Clip 1 (Arrival, 10 s)", world=world, piece="pilot",
+                   kind="video", unit="c1"):
+        render, = client.get(f"/worlds/{world}/renders").json()["renders"]
+        assert render["what"] == "Clip 1 (Arrival, 10 s)" and render["unit"] == "c1" and render["seconds"] >= 0
+    assert client.get(f"/worlds/{world}/renders").json() == {"renders": []}

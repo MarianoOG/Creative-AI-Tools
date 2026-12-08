@@ -13,7 +13,7 @@ from app.assets.story import list_pieces
 from app.assets.worlds import (
     create_world, delete_world, list_worlds, read_context, read_style, rename_world, write_context, write_style,
 )
-from app.routers.common import call, check_world
+from app.routers.common import active_renders, call, check_world
 
 router = APIRouter(prefix="/worlds", tags=["worlds"])
 
@@ -89,3 +89,12 @@ def get_costs(world: str) -> Dict:
     check_world(world)
     entries = list(reversed(costs.read_log(world)))
     return {"total": round(sum(e["usd"] for e in entries), 2), "entries": entries}
+
+
+@router.get("/{world}/renders")
+def get_renders(world: str) -> Dict:
+    """What is rendering in the world right now (frames, clips, checks and asset variations), oldest first: each
+    with ``what``, ``kind``, ``piece`` and ``unit`` (its clip, scene, shot or asset) and ``seconds`` since it
+    started. Nothing is queued: every render runs as soon as it is asked for."""
+    check_world(world)
+    return {"renders": active_renders(world)}

@@ -122,14 +122,16 @@ def assets_csv(script: Dict, kinds: Dict[str, str]) -> str:
     return buffer.getvalue()
 
 
-def generate_frames(world: str, piece: str, shots: List[Tuple[str, str]], provider: str) -> None:
+def generate_frames(world: str, piece: str, shots: List[Tuple[str, str]], provider: str, container=st) -> None:
     """Render each ``(label, shot id)``'s frame, ``PARALLEL_RENDERS`` at a time, then leave a notice for the rerun.
 
     Only the requests run in worker threads: Streamlit calls must stay on the
-    script's own thread, so progress is written here as each render lands.
+    script's own thread, so progress is written here as each render lands. ``container`` is where the progress
+    shows: under the button that started it.
     """
     warnings = []
-    with st.status(f"Generating {len(shots)} frame(s), {PARALLEL_RENDERS} at a time...") as status:
+    with container.status(f"Generating {len(shots)} frame(s), {PARALLEL_RENDERS} at a time...",
+                          expanded=True) as status:
         with ThreadPoolExecutor(max_workers=PARALLEL_RENDERS) as pool:
             futures = {
                 pool.submit(api.post, f"{piece_url(world, piece)}/shots/{shot_id}/generate",
@@ -257,3 +259,51 @@ def render_check(check: Optional[Dict], checks: List[str], kinds: Dict[str, str]
             st.caption("No missing assets, nothing to build elsewhere.")
     for warning in check.get('warnings') or []:
         st.caption(f":material/warning: {md(warning)}")
+
+
+#: How often the activity panel asks the backend what is rendering.
+ACTIVITY_SECONDS = 5
+
+
+def _ago(seconds: int) -> str:
+    return f"{seconds} s" if seconds < 60 else f"{seconds // 60} min {seconds % 60:02} s"
+
+
+def active_renders(world: str, piece: Optional[str] = None) -> List[Dict]:
+    """What is rendering in ``world`` now (only ``piece``'s, if given), oldest first."""
+    try:
+        renders = api.get(f"/worlds/{world}/renders")['renders']
+    except api.ApiError:
+        return []
+    return [render for render in renders if piece is None or render.get('piece') == piece]
+
+
+def render_key(render: Dict) -> Tuple:
+    return render.get('piece'), render.get('kind'), render.get('unit')
+
+
+@st.fragment(run_every=ACTIVITY_SECONDS)
+def render_activity(world: str, piece: Optional[str] = None) -> None:
+    """A panel of what is rendering (in the piece, or else the whole world), updated every few seconds, with an X
+    to hide it until something new starts. When a render finishes, the page reloads to show it."""
+    renders = active_renders(world, piece)
+    keys = {render_key(render) for render in renders}
+    state = f"activity_{world}_{piece}"
+    before = st.session_state.get(state, set())
+    st.session_state[state] = keys
+    if before - keys:  # something finished: show its result
+        st.rerun(scope='app')
+    dismissed = st.session_state.setdefault(f"{state}_hidden", set())
+    if not renders or keys <= dismissed:
+        return
+    with st.container(border=True):
+        text_col, close_col = st.columns([12, 1], vertical_alignment='top')
+        lines = [f":material/progress_activity: **{md(render['what'])}** · {_ago(render['seconds'])}"
+                 for render in renders]
+        text_col.markdown(f"**Rendering now** ({len(renders)})  \n" + "  \n".join(lines))
+        text_col.caption("Each runs as soon as it is asked for; nothing waits in a queue. This page reloads when "
+                         "one finishes.")
+        if close_col.button("", icon=":material/close:", key=f"{state}_close", help="Hide until something new "
+                            "starts rendering"):
+            dismissed.update(keys)
+            st.rerun(scope='fragment')

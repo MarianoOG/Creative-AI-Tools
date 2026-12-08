@@ -26,15 +26,15 @@ Export clips (sidebar) zips every video, named in order, with ``clips.csv``
 
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
+from typing import Dict, Tuple
 
 import streamlit as st
 
 import api
 from shared.state import notify, show_notice
 from shared.story import (
-    assets_csv, build_zip, clip_files, clips_csv, md, pick_piece, piece_url, render_check, run_check,
-    save_setting, shot_label,
+    active_renders, assets_csv, build_zip, clip_files, clips_csv, md, pick_piece, piece_url, render_activity,
+    render_check, render_key, run_check, save_setting, shot_label,
 )
 from shared.ui import plural, top_bar
 from shared.worlds import render_world_switcher
@@ -90,10 +90,10 @@ def set_keyframe(world: str, piece: str, shot_id: str, value: bool) -> None:
         st.session_state.notice = ('error', f"Could not change the key frame: {exc}")
 
 
-def render_clip(world: str, piece: str, clip: Dict, shots: Dict, options: Dict) -> Optional[str]:
-    """One clip as a card. Returns ``"check"`` or ``"generate"`` when one of its buttons was clicked."""
+def render_clip(world: str, piece: str, clip: Dict, shots: Dict, options: Dict, busy: Dict[str, Dict]) -> None:
+    """One clip as a card. Check and Generate run right under their buttons, so their progress shows there.
+    ``busy`` is what is rendering for this piece now, by kind (``video``, ``check``)."""
     video = options['video']
-    action = None
     with st.container(border=True):
         title_col, length_col = st.columns([4, 1], vertical_alignment='bottom')
         title_col.markdown(f"### {clip['number']}. {md(clip['title'])}")
@@ -125,25 +125,28 @@ def render_clip(world: str, piece: str, clip: Dict, shots: Dict, options: Dict) 
                          disabled=not clip['shot_count'],
                          help="Jev tags the shots and says what the text does not say yet; Gemini lists missing "
                               "assets and what to build elsewhere. A few seconds, nearly free."):
-                action = "check"
+                run_check(world, piece, "clips", clip['id'], f"clip {clip['number']}")
             too_many = len(clip['references']) > video['max_references']
             label = "Regenerate" if clip['video_path'] else "Generate"
-            if st.button(f"{label} · {money(clip['price'])}", icon=":material/auto_awesome:",
+            if 'video' in busy:
+                st.info(f"Rendering · started {busy['video']['seconds'] // 60} min {busy['video']['seconds'] % 60:02} s "
+                        "ago. This page reloads when it is done.", icon=":material/progress_activity:")
+            elif st.button(f"{label} · {money(clip['price'])}", icon=":material/auto_awesome:",
                          key=f"generate_{clip['id']}", type="primary" if current else "secondary",
                          width='stretch', disabled=not current or too_many or not clip['shot_count'],
                          help="Check the clip first." if not current else
                          f"At most {video['max_references']} references." if too_many else
                          f"{clip['duration']} s at {money(video['usd_per_second'])} per second."):
-                action = "generate"
+                generate(world, piece, clip)
         with results_col:
             render_check(clip['check'], options['clip_checks'], options['elsewhere_kinds'], "clip")
         st.markdown("**Next:** " + " ".join(f"{number}. {step}" for number, step in
                                             enumerate(clip['next_steps'], start=1)))
-    return action
 
 
 def generate(world: str, piece: str, clip: Dict) -> None:
-    with st.spinner(f"Rendering clip {clip['number']} ({clip['duration']} s)... this can take several minutes."):
+    with st.spinner(f"Rendering clip {clip['number']} ({clip['duration']} s)... this can take several minutes. "
+                    "You can keep working in another tab."):
         try:
             api.post(f"{piece_url(world, piece)}/clips/{clip['id']}/video")
         except api.ApiError as exc:
@@ -191,6 +194,7 @@ def main() -> None:
                   f"{money(sum(clip['price'] for clip in clips))} to render them all once"]
         st.caption(" · ".join(status))
     show_notice()
+    render_activity(world, piece)
     if not any(clip['shot_count'] for clip in clips):
         st.info("This piece has no shots yet. Write them on the Script page; each section (`# Title`) is a clip.")
         return
@@ -199,12 +203,12 @@ def main() -> None:
                 "Script page.")
 
     shots = {shot['id']: (scene, shot) for scene in view['scenes'] for shot in scene['shots'] if shot['id']}
+    busy: Dict[str, Dict[str, Dict]] = {}
+    for render in active_renders(world, piece):
+        _, kind, unit = render_key(render)
+        busy.setdefault(unit, {})[kind] = render
     for clip in clips:
-        action = render_clip(world, piece, clip, shots, options)
-        if action == "check":
-            run_check(world, piece, "clips", clip['id'], f"clip {clip['number']}")
-        elif action == "generate":
-            generate(world, piece, clip)
+        render_clip(world, piece, clip, shots, options, busy.get(clip['id'], {}))
 
 
 main()

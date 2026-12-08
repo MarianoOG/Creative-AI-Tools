@@ -250,6 +250,18 @@ def test_unknown_names_are_problems(world):
     assert any("GHOST speaks" in problem["message"] for problem in view["problems"])
 
 
+def test_unknown_tags_are_listed_apart_from_the_script_s_problems(world):
+    piece = story.create_piece(world, "Pilot")
+    view = story.save_text(world, piece, TEXT)["piece"]
+    scene, shot = view["scenes"][0], view["scenes"][0]["shots"][0]
+    story.set_scene(world, piece, scene["id"], ["nowhere"])
+    story.set_shot(world, piece, shot["id"], characters=["mara", "a_clip"], objects=[])
+    view = story.read_piece(world, piece)
+    assert not view["problems"]
+    assert [(tag["scope"], tag["field"], tag["name"], tag["label"]) for tag in view["unknown_tags"]] == [
+        ("scene", "locations", "nowhere", "scene 1"), ("shot", "characters", "a_clip", "shot 1.1")]
+
+
 def test_episodes_become_video_pieces(world):
     old = world_dir(world) / "episodes" / "pilot"
     old.mkdir(parents=True)
