@@ -109,16 +109,23 @@ LEGACY_STYLE_SLUGS = (*STYLES, "follow_references")
 # Characters and objects are reference sheets for later animation steps, so
 # their layout is fixed here. Locations are empty background plates.
 CHARACTER_FRAMING = (
-    "Render this as a character turnaround reference sheet. Pure solid white "
-    "seamless background. Full body, head to feet, standing upright in a neutral "
-    "relaxed A-pose with the arms held slightly away from the torso and the legs "
-    "straight. Show exactly three views of the same character in a single image, "
-    "arranged in one horizontal row, left to right: front view, three-quarter "
-    "view (turned about 45 degrees), back view. No side profile view. All three "
-    "views share the same character design, the same scale, the same height, and "
-    "the same eye line. Even flat lighting with no cast shadow on the backdrop. "
-    "No props, no accessories beyond the described costume, no scenery, no text, "
-    "no labels, no borders or panel frames."
+    "Render this as a character turnaround reference sheet in a wide 3:1 "
+    "panoramic layout. Pure solid white seamless background. Show exactly four "
+    "panels of the same character in a single image, arranged in one horizontal "
+    "row, left to right: a full-body front view, a full-body three-quarter view "
+    "(turned about 45 degrees), a full-body back view, and on the far right a "
+    "close-up detail of the face. The three full-body views show the character "
+    "head to feet, standing upright in a neutral relaxed A-pose with the arms "
+    "held slightly away from the torso and the legs straight; they share the same "
+    "scale, the same height and the same eye line. No side profile view. The face "
+    "close-up shows the head and the top of the shoulders, seen from the front "
+    "with a neutral expression, drawn large enough to read the eyes, nose, mouth, "
+    "skin, hair and any facial markings clearly, filling the full height of the "
+    "image, and matches the face of the full-body views exactly. Leave clear "
+    "white space between the four panels so none overlaps another. Even flat "
+    "lighting with no cast shadow on the backdrop. No props, no accessories "
+    "beyond the described costume, no scenery, no text, no labels, no borders or "
+    "panel frames."
 )
 
 OBJECT_FRAMING = (

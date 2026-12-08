@@ -1,7 +1,8 @@
 """Characters, objects and locations: create, edit, and generate their variations. Assets live in each world's ``world.json``.
 
 Every image is rendered at high quality by one model (all through Runware):
-characters and objects landscape, locations as one wide 3:1 panorama. A
+objects landscape, characters and locations as one wide 3:1 panorama (a
+character's sheet has room for a close-up of the face on the right). A
 variation is rendered from the asset's preferred image (the design to keep) once
 there is one. A location's first image is its ``panorama`` of the whole place,
 drawn from the description; its other variations (night, after the storm...) are
@@ -26,7 +27,7 @@ from pydantic import BaseModel
 from app.assets import library, story, video
 from app.assets.generation import (
     ASPECT_RATIOS, DEFAULT_FINAL_PROVIDER, DEFAULT_PROVIDER, FINAL_PROVIDERS, PRICE_ESTIMATES,
-    PROVIDERS, generate_image,
+    PANORAMIC_ASSETS, PROVIDERS, generate_image,
 )
 from app.assets.prompt_manager import (
     ASSET_DIRS, LEGACY_VIEW_CHANGES, STYLES, build_prompt, variation_description,
@@ -131,7 +132,7 @@ def _render(world: str, asset_type: str, asset: Dict, variation: str, change: st
     style = read_style(world)
     subject = asset["description"] or asset["name"].replace("_", " ")
     anchor = _anchor(world, asset_type, asset, variation)
-    options: Dict = {"aspect_ratio": "panorama"} if asset_type == "location" else {}
+    options: Dict = {"aspect_ratio": "panorama"} if asset_type in PANORAMIC_ASSETS else {}
     if asset_type == "location" and not anchor:
         # The preferred panorama itself (or one whose preferred image is gone): drawn from the description.
         description = f"{subject}\n\n{change}".strip()

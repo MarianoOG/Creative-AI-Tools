@@ -139,3 +139,16 @@ def test_magi_renders_the_episode_size_and_the_others_a_resolution(monkeypatch, 
     video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=5, model="minimax-h3-fast")
     assert sent[0]["resolution"] == "768p" and "width" not in sent[0]
 
+
+
+def test_characters_render_as_wide_sheets_with_a_face_close_up(monkeypatch):
+    sent = []
+    monkeypatch.setattr(generation, "_runware_bytes", lambda task: (sent.append(task), (_jpeg(64, 21), 0.05))[1])
+    world = create_world(f"w{uuid.uuid4().hex[:8]}", style="flat")
+    client.post("/assets", json={"world": world, "asset_type": "character", "name": "fox", "description": "A fox."})
+
+    form = {"world": world, "asset_type": "character", "name": "fox", "provider": "gpt-image-sunburst"}
+    assert client.post("/assets/variations", data={**form, "variation": "young"}).status_code == 200
+    assert client.post("/assets/variations", data={**form, "variation": "older", "description": "Grey muzzle."}).status_code == 200
+    assert [(task["width"], task["height"]) for task in sent] == [(3072, 1024), (3072, 1024)]
+    assert "close-up detail of the face" in sent[0]["positivePrompt"]
