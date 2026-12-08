@@ -1,4 +1,4 @@
-"""World: the current world's characters, locations and objects (each by its preferred image), and its episodes.
+"""World: the current world's characters, locations and objects (each by its preferred image), and its pieces (videos and stills).
 
 The top bar (which stays on screen as the page scrolls) picks one of the four
 views, says what the world has cost so far, and has the view's New button.
@@ -22,7 +22,7 @@ from shared.worlds import render_world_switcher
 ASSET_TABS = {'character': "Characters", 'location': "Locations", 'object': "Objects"}
 #: The views, with their icons, in the order the bar shows them.
 VIEWS = {"Characters": ":material/person:", "Locations": ":material/landscape:", "Objects": ":material/category:",
-         "Episodes": ":material/movie:"}
+         "Pieces": ":material/movie:"}
 THUMBNAIL = (960, 540)
 
 
@@ -107,52 +107,61 @@ def render_assets(world: str, asset_type: str) -> None:
             render_tile(world, asset)
 
 
-def render_new_episode(world: str) -> None:
-    """Create an episode (title, synopsis and aspect ratio) and open it on the Script page to write its scenes."""
-    with st.popover("New episode", icon=":material/add:", type="primary", width='stretch'):
-        title = st.text_input("Title", key="new_episode_title",
-                              help="Also names the episode's folder. Spaces and punctuation become underscores.")
-        synopsis = st.text_area("Synopsis", key="new_episode_synopsis", height=120)
-        ratios = api.options()['aspect_ratios']
-        aspect_ratio = st.selectbox("Aspect ratio", ratios, key="new_episode_ratio",
-                                    help="Every frame of the episode uses this aspect ratio.")
-        if st.button("Create", disabled=not title.strip(), key="new_episode_go"):
-            stay_on("Episodes")
+def render_new_piece(world: str) -> None:
+    """Create a piece (title, synopsis, type and aspect ratio) and open it on the Script page to write it."""
+    with st.popover("New piece", icon=":material/add:", type="primary", width='stretch'):
+        title = st.text_input("Title", key="new_piece_title",
+                              help="Also names the piece's folder. Spaces and punctuation become underscores.")
+        synopsis = st.text_area("Synopsis", key="new_piece_synopsis", height=120)
+        options = api.options()
+        types = list(options['piece_types'])
+        piece_type = st.segmented_control(
+            "Type", types, default=types[0], format_func=options['piece_types'].get, key="new_piece_type",
+            help="Video: clips of up to 30 seconds, one per section of the script. Still: one picture per shot "
+                 "(an illustrated book, slides).")
+        aspect_ratio = st.selectbox("Aspect ratio", options['aspect_ratios'], key="new_piece_ratio",
+                                    help="Every frame and clip of the piece uses this aspect ratio.")
+        if st.button("Create", disabled=not title.strip() or not piece_type, key="new_piece_go"):
+            stay_on("Pieces")
             with show_errors():
-                created = api.post(f"/worlds/{world}/episodes", json={
-                    'title': title, 'synopsis': synopsis, 'aspect_ratio': aspect_ratio,
+                created = api.post(f"/worlds/{world}/pieces", json={
+                    'title': title, 'synopsis': synopsis, 'aspect_ratio': aspect_ratio, 'type': piece_type,
                 })['name']
                 open_script(created)
 
 
-def render_episode(world: str, episode: dict) -> None:
-    """A compact card: title, counts, the synopsis cut to three lines, Edit and Delete."""
-    name = episode['name']
+def render_piece(world: str, piece: dict) -> None:
+    """A compact card: title, type, counts, the synopsis cut to three lines, Edit and Delete."""
+    name = piece['name']
     with st.container(border=True):
-        st.markdown(f"**{episode['title']}**")
-        st.caption(f"`{name}` · {plural(episode['scene_count'], 'scene')} · {plural(episode['shot_count'], 'shot')}")
-        st.markdown(f'<div class="synopsis">{html.escape(episode["synopsis"] or "")}</div>', unsafe_allow_html=True)
+        badge = ":blue-badge[Video]" if piece['type'] == "video" else ":violet-badge[Still]"
+        st.markdown(f"**{piece['title']}** {badge}")
+        counts = [plural(piece['scene_count'], 'scene'), plural(piece['shot_count'], 'shot')]
+        if piece['type'] == "video":
+            counts.append(plural(piece['clip_count'], 'clip'))
+        st.caption(f"`{name}` · " + " · ".join(counts))
+        st.markdown(f'<div class="synopsis">{html.escape(piece["synopsis"] or "")}</div>', unsafe_allow_html=True)
 
         def delete() -> None:
-            stay_on("Episodes")
-            api.delete(f"/worlds/{world}/episodes/{name}")
-            notify('success', f"Deleted episode **{name}**.")
+            stay_on("Pieces")
+            api.delete(f"/worlds/{world}/pieces/{name}")
+            notify('success', f"Deleted piece **{name}**.")
 
         render_actions(
-            f"episode_{name}", lambda: open_script(name),
-            f"Removes **{name}**, its {plural(episode['scene_count'], 'scene')} and every shot image from the app. "
-            "Its folder is kept, hidden, in the data folder.", "Delete episode", delete,
+            f"piece_{name}", lambda: open_script(name),
+            f"Removes **{name}** from the app. Its folder, with every frame and clip, is kept, hidden, in the "
+            "data folder.", "Delete piece", delete,
         )
 
 
-def render_episodes(world: str) -> None:
-    """Every episode, newest first, three to a row."""
-    episodes = api.get(f"/worlds/{world}/episodes")['episodes']
-    if not episodes:
-        st.info(f"No episodes in {world} yet.")
-    for column, episode in grid(episodes):
+def render_pieces(world: str) -> None:
+    """Every piece, newest first, three to a row."""
+    pieces = api.get(f"/worlds/{world}/pieces")['pieces']
+    if not pieces:
+        st.info(f"No pieces in {world} yet.")
+    for column, piece in grid(pieces):
         with column:
-            render_episode(world, episode)
+            render_piece(world, piece)
 
 
 def cost_summary(world: str) -> str:
@@ -172,14 +181,14 @@ def main() -> None:
                          help="Estimated: renders made before everything went through Runware, or that Runware "
                               "reported no cost for, are logged at list price.")
         with new_col:
-            if view == "Episodes":
-                render_new_episode(world)
+            if view == "Pieces":
+                render_new_piece(world)
             else:
                 render_new_asset(world, next(key for key, name in ASSET_TABS.items() if name == view))
     show_notice()
 
-    if view == "Episodes":
-        render_episodes(world)
+    if view == "Pieces":
+        render_pieces(world)
     else:
         render_assets(world, next(key for key, name in ASSET_TABS.items() if name == view))
 
