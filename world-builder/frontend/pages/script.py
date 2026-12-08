@@ -8,7 +8,12 @@ references the world does not have) and has Save and Discard. The views:
 - **Preview**: the screenplay as it reads, unsaved edits included.
 - **Breakdown**: one scene at a time (picked at the top): its locations, the
   characters and objects in it, then each shot's text (``Frame:`` and ``Animation:``; editable, saved one shot
-  at a time) beside its characters, objects, clip length and checklist, as saved.
+  at a time) beside its type, characters, objects, length and checklist, as saved.
+
+A shot's type is animation (generated: a frame, then a video), motion graphics
+or footage. The last two are inserts: nothing is generated for them, they need
+no Frame: or Animation: line and have no checklist, and they keep their place
+and length in the timeline.
 
 The app's own notes (ids, tags, lengths) are kept in the file but never shown
 in the editor, so they cannot be deleted by accident. Save asks first, listing
@@ -62,6 +67,8 @@ CHEAT_SHEET = [
     ("Frame: is the still image the video starts from; Animation: is everything after it. No blank line "
      "between them, or they become two shots.", "Frame: Close on the lantern on the table.\n"
      "Animation: Its flame flickers. The camera pushes in slowly."),
+    ("An insert (set its type to Motion graphics or Footage in Breakdown): one paragraph on what it shows, no "
+     "Frame: or Animation: line.", "Motion graphics: a map of the valley, a red line traced along the river."),
     ("Dialogue (right under the shot it belongs to)", "CHARACTER NAME\nWhat they say."),
     ("Dialogue with a parenthetical", "CHARACTER NAME\n(how they say it)\nWhat they say."),
     ("Voice over or off screen", "CHARACTER NAME (V.O.)\nWhat they say."),
@@ -390,12 +397,13 @@ def save_shot(world: str, episode: str, view: Dict, block: tuple, key: str) -> N
 
 
 def render_shot(world: str, episode: str, view: Dict, scene: Dict, shot: Dict, names: Dict, durations: List[int],
-                checklist: Dict, prefix: str, blocks: Dict, unsaved: bool) -> None:
+                checklist: Dict, prefix: str, blocks: Dict, unsaved: bool, type_names: Dict[str, str]) -> None:
     """One shot: its text, editable, on the left; what was recognized in it and its checklist on the right."""
     with st.container(border=True):
         text_col, tags_col = st.columns([3, 2], gap='medium')
         with text_col:
-            st.markdown(f"**Shot {scene['number']}.{shot['number']}**")
+            badge = f" :violet-badge[{type_names[shot['type']]} insert]" if shot['insert'] else ""
+            st.markdown(f"**Shot {scene['number']}.{shot['number']}**{badge}")
             block = blocks.get(shot['id'])
             if block is None or unsaved:
                 st.markdown(md(shot['action']))
@@ -413,12 +421,18 @@ def render_shot(world: str, episode: str, view: Dict, scene: Dict, shot: Dict, n
                 st.button("Save shot", icon=":material/save:", type="primary" if changed else "secondary",
                           disabled=not changed, key=f"{key}_save", width='stretch',
                           on_click=save_shot, args=(world, episode, view, block, key))
-                if changed and shot.get('final_path'):
+                if changed and shot.get('final_path') and not shot['insert']:
                     st.caption("Saving flags this shot's frame as out of date.")
         with tags_col:
             if not shot['id']:
                 st.caption("Save or reprocess to tag this shot.")
                 return
+            key = f"{prefix}_{shot['id']}_type"
+            kinds = list(type_names)
+            st.selectbox("Type", kinds, index=kinds.index(shot['type']), format_func=type_names.get, key=key,
+                         help="Animation is generated: a frame, then a video. Motion graphics and footage are "
+                              "inserts, made elsewhere: a card holds their place in the timeline.",
+                         on_change=save_tags, args=(world, episode, f"shots/{shot['id']}", 'type', key))
             for field in ('characters', 'objects'):
                 key = f"{prefix}_{shot['id']}_{field}"
                 tag_picker(field.capitalize(), names[field], shot[field], key,
@@ -426,14 +440,19 @@ def render_shot(world: str, episode: str, view: Dict, scene: Dict, shot: Dict, n
             key = f"{prefix}_{shot['id']}_duration"
             st.selectbox(
                 "Length", durations, index=durations.index(shot['duration']), format_func=lambda s: f"{s} s",
-                key=key, help="The clip's length on the Video page.",
+                key=key, help="The shot's length in the timeline. A video renders at the model's shortest length "
+                               "that fits, and the editor trims it to this.",
                 on_change=save_tags, args=(world, episode, f"shots/{shot['id']}", 'duration', key),
             )
-            render_checklist(shot, checklist)
+            if shot['insert']:
+                st.caption(":material/movie: An insert: nothing is generated, so there is no checklist. A card holds "
+                           "its place in the timeline until its file is made.")
+            else:
+                render_checklist(shot, checklist)
 
 
 def render_breakdown(world: str, episode: str, view: Dict, durations: List[int], checklist: Dict,
-                     unsaved: bool) -> None:
+                     unsaved: bool, type_names: Dict[str, str]) -> None:
     """One scene at a time: its locations, everyone and everything in it, then each shot with its tags."""
     if unsaved:
         st.info("The breakdown shows the saved script, and its shots can't be edited here while Write has unsaved "
@@ -477,7 +496,8 @@ def render_breakdown(world: str, episode: str, view: Dict, durations: List[int],
     st.caption("When you save, the text model adds the characters and objects it finds, and the location if the "
                "scene has none. It never removes a tag: remove them here.")
     for shot in scene['shots']:
-        render_shot(world, episode, view, scene, shot, names, durations, checklist, prefix, blocks, unsaved)
+        render_shot(world, episode, view, scene, shot, names, durations, checklist, prefix, blocks, unsaved,
+                    type_names)
     if not scene['shots']:
         st.caption("No shots in this scene yet: a shot is a paragraph of action under the heading.")
 
@@ -524,7 +544,7 @@ def main() -> None:
         render_breakdown(world, episode, view, options['video']['durations'],
                          {'groups': options['checklist_groups'],
                           'needs_characters': options['checklist_needs_characters']},
-                         text != view['text'])
+                         text != view['text'], options['shot_types'])
     else:
         render_write(world, episode, view)
 

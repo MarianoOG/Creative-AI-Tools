@@ -212,6 +212,7 @@ def options() -> Dict:
         "checklist": CHECKLIST,
         "checklist_groups": CHECK_GROUPS,
         "checklist_needs_characters": NEEDS_CHARACTERS,
+        "shot_types": story.SHOT_TYPES,
         "text_model": TEXT_MODEL,
         "default_world": DEFAULT_WORLD,
         "video": {

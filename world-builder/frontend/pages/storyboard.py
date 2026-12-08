@@ -11,7 +11,8 @@ rough list price).
 
 A final frame is the finished image of a shot, rendered once by one of the Runware image models at 1K (the video's size) from
 the shot's text and the designs of everything tagged on it (and the locations
-tagged on its scene), in the world's style. Each one can be regenerated on its own (there is no "regenerate all": it
+tagged on its scene), in the world's style. An insert (motion graphics or footage) has no frame: its card
+(drawn here, free) holds its place. Each frame can be regenerated on its own (there is no "regenerate all": it
 costs too much to be one click away); the old file stays on disk.
 """
 
@@ -24,7 +25,8 @@ import streamlit as st
 import api
 from shared.state import show_notice
 from shared.story import (
-    build_zip, episode_url, excerpt, export_files, generate_shots, pick_episode, shot_label, shots_in_order,
+    build_zip, draw_cards, episode_url, excerpt, export_files, generate_shots, pick_episode, shot_label,
+    shots_in_order,
 )
 from shared.ui import grid, plural, top_bar
 from shared.worlds import render_world_switcher
@@ -61,6 +63,11 @@ def render_grid(world: str, episode: str, script: Dict, price: Optional[float]) 
         for column, shot in grid(shots, FRAME_COLUMNS):
             label = shot_label(scene, shot)
             with column:
+                if shot['insert']:
+                    if shot.get('card_path'):
+                        st.image(str(api.file_path(shot['card_path'])), width='stretch')
+                    st.caption(f"**{label}** · :violet-badge[{options_types()[shot['type']]} insert] · no frame to make")
+                    continue
                 if shot.get('final_path'):
                     st.image(str(api.file_path(shot['final_path'])), width='stretch')
                 else:
@@ -73,6 +80,10 @@ def render_grid(world: str, episode: str, script: Dict, price: Optional[float]) 
                 if button_col.button(f"{action} · {price_label(price)}", key=f"final_{shot['id']}", width='stretch'):
                     clicked.append((label, shot['id']))
     return clicked
+
+
+def options_types() -> Dict[str, str]:
+    return api.options()['shot_types']
 
 
 def render_sidebar(world: str, episode: str, script: Dict, options: Dict) -> str:
@@ -100,18 +111,22 @@ def main() -> None:
     episode = pick_episode(world, st.sidebar)
     if not episode:
         return
-    script = api.get(episode_url(world, episode))
+    script = draw_cards(world, episode, api.get(episode_url(world, episode)))
     options = api.options()
     provider = render_sidebar(world, episode, script, options)
     shots = shots_in_order(script)
     price = frame_price(api.get(f"/worlds/{world}/costs")['entries'], provider, options['price_estimates'])
-    missing = [(shot_label(scene, shot), shot['id']) for scene, shot in shots if not shot.get('final_path')]
-    stale = sum(1 for _, shot in shots if shot['final_stale'])
+    animated = [(scene, shot) for scene, shot in shots if not shot['insert']]
+    inserts = len(shots) - len(animated)
+    missing = [(shot_label(scene, shot), shot['id']) for scene, shot in animated if not shot.get('final_path')]
+    stale = sum(1 for _, shot in animated if shot['final_stale'])
 
     generate_all = False
     with top_bar():
         status_col, action_col = st.columns([3, 1.4], vertical_alignment='center')
-        status = [f"{len(shots) - len(missing)} of {plural(len(shots), 'frame')} done"]
+        status = [f"{len(animated) - len(missing)} of {plural(len(animated), 'frame')} done"]
+        if inserts:
+            status.append(f"{plural(inserts, 'insert')} with no frame to make")
         if stale:
             status.append(f"{stale} made before their shot changed: regenerate them one at a time below")
         status_col.caption(" · ".join(status) if shots else "No shots yet.")

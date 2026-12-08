@@ -234,3 +234,56 @@ def test_cast_lines_describe_only_assets_without_an_image():
     assets = {"mara": {"name": "mara", "description": "A girl.", "variations": []}}
     assert _cast_line(assets, "mara", "character", has_image=True) == "mara (character)"
     assert _cast_line(assets, "mara", "character", has_image=False) == "mara (character): A girl."
+
+
+MIXED = """Title: Pilot
+
+INT. KITCHEN - DAY
+
+Frame: Wide on Mara at the table.
+Animation: She lifts the lantern.
+
+Motion graphics: a map of the valley, a red line traced along the river.
+"""
+
+
+def test_shot_type_is_set_by_hand_and_kept(world, calls):
+    episode = story.create_episode(world, "Pilot")
+    shots = story.save_text(world, episode, MIXED)["episode"]["scenes"][0]["shots"]
+    # Every shot starts as animation; an unmarked one is flagged until it is an insert.
+    assert [shot["type"] for shot in shots] == ["animation", "animation"]
+    assert any(item.get("part") for item in story.read_episode(world, episode)["lint"])
+    view = story.set_shot(world, episode, shots[1]["id"], shot_type="graphics")
+    insert = view["scenes"][0]["shots"][1]
+    assert insert["insert"] and insert["type"] == "graphics" and insert["card_stale"]
+    # Inserts need no Frame: and Animation: lines, saved or in a preview of unsaved text.
+    assert not any(item.get("part") for item in view["lint"])
+    preview = story.preview(world, episode, MIXED.replace("red line", "blue line"))
+    assert not any(item.get("part") for item in preview["lint"])
+    # Edits keep the type; animation again drops it from the note.
+    edited = story.save_text(world, episode, MIXED.replace("red line", "blue line"))["episode"]
+    assert edited["scenes"][0]["shots"][1]["type"] == "graphics"
+    back = story.set_shot(world, episode, shots[1]["id"], shot_type="animation")
+    assert not back["scenes"][0]["shots"][1]["insert"]
+    assert "type=" not in (story.episode_dir(world, episode) / story.SCRIPT_FILE).read_text()
+    with pytest.raises(ValueError):
+        story.set_shot(world, episode, shots[1]["id"], shot_type="cartoon")
+
+
+def test_insert_cards_are_drawn_at_frame_size_and_redrawn_on_change(world, calls):
+    from PIL import Image
+    episode = story.create_episode(world, "Pilot", aspect_ratio="portrait")
+    shot = story.save_text(world, episode, MIXED)["episode"]["scenes"][0]["shots"][1]
+    story.set_shot(world, episode, shot["id"], shot_type="footage", duration=2)
+    view = story.render_cards(world, episode)
+    first = view["scenes"][0]["shots"][1]
+    assert first["card_path"] and not first["card_stale"]
+    # Only inserts get a card.
+    assert not view["scenes"][0]["shots"][0]["card_path"]
+    with Image.open(story.episode_dir(world, episode).parent.parent.parent.parent / first["card_path"]) as image:
+        assert image.size == story.card_size(story._read(world, episode)[1]) and image.height > image.width
+    # Rendering again with nothing changed draws nothing new; a new length does.
+    assert story.render_cards(world, episode)["scenes"][0]["shots"][1]["card_path"] == first["card_path"]
+    story.set_shot(world, episode, shot["id"], duration=3)
+    assert story.read_episode(world, episode)["scenes"][0]["shots"][1]["card_stale"]
+    assert story.render_cards(world, episode)["scenes"][0]["shots"][1]["card_path"] != first["card_path"]

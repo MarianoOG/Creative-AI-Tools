@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 import io
 import zipfile
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -40,25 +41,55 @@ def excerpt(text: str, limit: int = 140) -> str:
 
 
 @st.cache_data(show_spinner=False, max_entries=4)
-def build_zip(files: Tuple[Tuple[str, str], ...]) -> bytes:
-    """A zip of ``(name in the zip, data-relative path)`` pairs. Cached on the paths, which change with every render."""
+def build_zip(files: Tuple[Tuple[str, str], ...], texts: Tuple[Tuple[str, str], ...] = ()) -> bytes:
+    """A zip of ``(name in the zip, data-relative path)`` pairs, plus ``(name, text)`` files written as they are.
+    Cached on its arguments; the paths change with every render."""
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, 'w', zipfile.ZIP_STORED) as archive:  # images and videos are already compressed
         for name, path in files:
             archive.write(api.file_path(path), name)
+        for name, text in texts:
+            archive.writestr(name, text)
     return buffer.getvalue()
 
 
+def file_name(scene: Dict, shot: Dict, path: str) -> str:
+    """``01_03_a3f9c2.mp4``: scene, shot and shot id, so the files sort as the episode runs."""
+    return f"{scene['number']:02}_{shot['number']:02}_{shot['id']}{Path(path).suffix}"
+
+
+def shot_file(shot: Dict) -> Optional[str]:
+    """The file a shot plays in the timeline: an insert's card, an animation shot's video."""
+    return shot.get('card_path') if shot.get('insert') else shot.get('video_path')
+
+
 def export_files(script: Dict, key: str) -> Tuple[Tuple[str, str], ...]:
-    """Every shot's file under ``key`` (``final_path`` or ``video_path``), named in story order
-    (``01_03_a3f9c2.png``: scene, shot, shot id) so the files sort as the episode runs."""
-    files = []
-    for scene in script['scenes']:
-        for shot in scene['shots']:
-            if shot.get(key):
-                suffix = Path(shot[key]).suffix
-                files.append((f"{scene['number']:02}_{shot['number']:02}_{shot['id']}{suffix}", shot[key]))
-    return tuple(files)
+    """Every animation shot's file under ``key`` (``final_path`` or ``video_path``), named in story order. Inserts
+    have no frame or video of their own."""
+    return tuple((file_name(scene, shot, shot[key]), shot[key])
+                 for scene in script['scenes'] for shot in scene['shots'] if shot.get(key) and not shot.get('insert'))
+
+
+def timeline_files(script: Dict) -> Tuple[Tuple[str, str], ...]:
+    """Every file the timeline plays, in story order: each animation shot's video and each insert's card."""
+    return tuple((file_name(scene, shot, shot_file(shot)), shot_file(shot))
+                 for scene, shot in shots_in_order(script) if shot_file(shot))
+
+
+def timeline_csv(script: Dict, type_names: Dict[str, str]) -> str:
+    """The episode as a timeline, one row per shot in story order: where it starts and how long it runs (the shot's
+    length: a longer clip is trimmed to it), its type, its file in the export (empty while it has none: a gap) and
+    what it shows. An insert's row is the brief for whoever makes or films it."""
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["shot", "type", "start_s", "length_s", "file", "scene", "what_it_shows"])
+    start = 0
+    for scene, shot in shots_in_order(script):
+        path = shot_file(shot)
+        writer.writerow([shot_label(scene, shot), type_names.get(shot['type'], shot['type']), start, shot['duration'],
+                         file_name(scene, shot, path) if path else "", scene['heading'], " ".join(shot['action'].split())])
+        start += shot['duration']
+    return buffer.getvalue()
 
 
 def generate_shots(world: str, episode: str, shots: List[Tuple[str, str]], what: str,
@@ -90,8 +121,16 @@ def generate_shots(world: str, episode: str, shots: List[Tuple[str, str]], what:
         notify('success', f"Generated {len(shots)} {what}(s).")
 
 
+def draw_cards(world: str, episode: str, script: Dict) -> Dict:
+    """Have the backend draw the cards of inserts that have none or an out-of-date one (local and free), and
+    return the episode as it is then."""
+    if any(shot.get('card_stale') for _, shot in shots_in_order(script)):
+        return api.post(f"{episode_url(world, episode)}/cards")
+    return script
+
+
 def save_shot_setting(world: str, episode: str, shot_id: str, field: str, key: str) -> None:
-    """Save one shot setting (``duration``, ``end_on_next``, ``characters`` or ``objects``) as picked in widget
+    """Save one shot setting (``duration``, ``end_on_next``, ``characters``, ``objects`` or ``type``) as picked in widget
     ``key``. Runs as the widget's on_change."""
     try:
         api.patch(f"{episode_url(world, episode)}/shots/{shot_id}", json={field: st.session_state[key]})

@@ -35,3 +35,26 @@ def test_episode_routes(monkeypatch):
     assert client.get(f"{base}").json()["episodes"][0]["shot_count"] == 3
     options = client.get("/assets/options").json()
     assert options["checklist"] and options["text_model"] == "jev-1.14.0"
+
+
+def test_inserts_are_not_rendered(monkeypatch):
+    monkeypatch.setattr(tagging, "tag", lambda world, scenes: {"scenes": {}, "shots": {}})
+    world = create_world(f"w{uuid.uuid4().hex[:8]}", style="flat")
+    base = f"/worlds/{world}/episodes"
+    name = client.post(base, json={"title": "Pilot"}).json()["name"]
+    shot = client.get(f"{base}/{name}").json()["scenes"][0]["shots"][0]
+    url = f"{base}/{name}/shots/{shot['id']}"
+    patched = client.patch(url, json={"type": "footage", "duration": 1}).json()
+    assert patched["scenes"][0]["shots"][0]["insert"] and patched["scenes"][0]["shots"][0]["duration"] == 1
+    assert client.post(f"{url}/generate").status_code == 422
+    assert client.post(f"{url}/video").status_code == 422
+    assert client.post(f"{base}/{name}/cards").json()["scenes"][0]["shots"][0]["card_path"].endswith("-card.png")
+    assert client.patch(url, json={"type": "cartoon"}).status_code == 400
+    assert client.get("/assets/options").json()["shot_types"]["graphics"] == "Motion graphics"
+
+
+def test_render_seconds():
+    from app.assets import video
+    assert video.render_seconds(1, "minimax-h3-fast") == 5
+    assert video.render_seconds(7, "minimax-h3-fast") == 8
+    assert video.render_seconds(15, "gemini-omni-flash-1.2") is None

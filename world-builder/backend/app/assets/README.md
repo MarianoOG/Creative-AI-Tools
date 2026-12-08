@@ -48,6 +48,7 @@ reference images it was made with.
 - `sync.py`: carrying scene and shot ids from the saved script to an edited one, and the change summary. No I/O.
 - `tagging.py`: tags and the checklist from TypeSafe's Jev model, as small yes/no questions.
 - `video.py`: shot videos (Runware MAGI-2, MiniMax H3 Fast or Gemini Omni Flash 1.2) and their prompt.
+- `cards.py`: insert cards, the black stand-in image of a motion graphics or footage shot. No provider.
 
 The HTTP API is in `app/routers/`. The one key (`RUNWARE_API_KEY`) goes in
 `backend/.env`.
@@ -139,7 +140,11 @@ Who lit this?
 `loc`, `chars` and `objs` are tags: `name` for an asset's preferred image,
 `name:variation` for a specific one (`fox_hero:older`). A key that is there
 but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
-`dur` is the clip's length (5, 6, 8, 10 or 15 seconds; 5 when left out).
+`dur` is the shot's length (1 to 15 seconds; 5 when left out). `type` is what
+kind of shot it is, set by hand: `graphics` (motion graphics) or `footage`;
+left out, it is `animation`. Motion graphics and footage are **inserts**:
+nothing is generated for them, and their missing `Frame:` and `Animation:`
+lines are not flagged.
 
 `episode.json` holds only what a screenplay cannot:
 
@@ -150,6 +155,7 @@ but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
   "shots": {"a3f9c2": {
     "final": "shots/3a4b5c6d-a3f9c2-final.jpg", "final_hash": "...",
     "video": "shots/7e8f9a0b-a3f9c2-video.mp4", "video_hash": "...", "video_final": "shots/3a4b5c6d-a3f9c2-final.jpg",
+    "card": "shots/5e6f7a8b-a3f9c2-card.png", "card_hash": "...",
     "end_on_next": false, "tags_manual": false, "check": {"hash": "...", "missing": ["Camera angle"]}
   }},
   "scenes": {"k7q2d8": {"tags_manual": false}}
@@ -223,12 +229,13 @@ second click never pays twice. Each image is rendered by one
   (the scene's heading and summary, and the shot's action; not its dialogue).
   Regenerating points `final` at the new image.
 - **shot videos**: `POST /worlds/{world}/episodes/{episode}/shots/{shot}/video`
-  animates the shot's final frame with one of Runware's video models, for the shot's clip length:
+  animates the shot's final frame with one of Runware's video models, at the model's shortest clip length
+  that is at least the shot's (`video.render_seconds`; the editor trims it to the shot):
   MAGI-2 (`sandai:magi@2`, the default) at 1080p, any length from 4 to 30 s, sent the width and height it
   lists for the episode's aspect ratio (1920×1080 landscape, 1440×1440 square, 1080×1920 portrait, 2206×946
   panorama, its widest); MiniMax H3 Fast (`minimax:h3@fast`) at 768p, 5, 6, 8, 10 or 15 s; or Gemini Omni
-  Flash 1.2 (`google:gemini@omni-flash-1.2`) at 720p, 5, 6, 8 or 10 s from a frame. A length the model
-  does not render is refused. The body's
+  Flash 1.2 (`google:gemini@omni-flash-1.2`) at 720p, 5, 6, 8 or 10 s from a frame. A shot longer than the
+  model's longest clip is refused. The body's
   `model` picks it (a key of `video.VIDEO_MODELS`); left out, the episode's last one is used, and it is
   kept on the episode (`video_model` in `episode.json`, also set with `PATCH`). The frame is sent as the first frame; the prompt is the shot's text (as for its
   final frame), the world's style, and a direction to keep the frame's designs and style, to move the
@@ -237,3 +244,9 @@ second click never pays twice. Each image is rendered by one
   `{uuid8}-{shot id}-video.mp4` in `shots/`, and its billed cost is logged (the model's list price,
   $0.08/s or $0.07/s, marked estimated, if Runware reports none). Regenerating a frame leaves the old clip
   in place until the video is regenerated too.
+- **inserts**: neither endpoint renders a motion graphics or footage shot (422).
+  `POST .../episodes/{episode}/cards` draws the card of every insert that has none
+  or an out-of-date one (`card_hash`: its number, type, scene heading, text, length
+  and the frame size): white text on black at the episode's final-frame size,
+  saved as `{uuid8}-{shot id}-card.png` in `shots/`. Local and free; the Storyboard
+  and Video pages call it when a card is missing or stale.

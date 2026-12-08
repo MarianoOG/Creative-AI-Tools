@@ -8,15 +8,23 @@
 **script.fountain** holds everything about the story (see :mod:`fountain`): the
 title page, scenes, each shot's action and dialogue, and, in the app's hidden
 notes, each scene's and shot's id, its tags (locations; characters and
-objects) and each shot's clip length. Nothing in ``episode.json`` repeats it.
+objects), each shot's clip length and its type. Nothing in ``episode.json`` repeats it.
 
 **episode.json** holds what cannot be written in a screenplay::
 
     {"aspect_ratio": "landscape", "final_provider": "nano-banana",
      "shots": {"a3f9c2": {"final": "shots/1a2b3c4d-a3f9c2-final.jpg", "final_hash": "...",
                           "video": "shots/9a8b7c6d-a3f9c2-video.mp4", "video_hash": "...", "video_final": "shots/1a2b...jpg",
+                          "card": "shots/5e6f7a8b-a3f9c2-card.png", "card_hash": "...",
                           "end_on_next": false, "tags_manual": false, "check": {"hash": "...", "missing": [...]}}},
      "scenes": {"k7q2d8": {"tags_manual": false}}}
+
+Every shot has a **type** (:data:`SHOT_TYPES`), set by hand: animation (the
+default) is generated, a frame then a video; motion graphics and footage are
+**inserts**, never generated. An insert keeps its place and length in the
+timeline and gets a **card** (:mod:`cards`): a black image saying which shot it
+is and what it should show, at the size of the episode's frames, redrawn when
+any of that changes.
 
 A shot's entry stays when the shot leaves the script, so restoring an older
 version links its frames again. ``final_hash`` is the shot's
@@ -41,8 +49,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from app.assets import fountain, sync, tagging
-from app.assets.generation import ASPECT_RATIOS, DEFAULT_FINAL_PROVIDER, FINAL_PROVIDERS
+from app.assets import cards, fountain, sync, tagging
+from app.assets.generation import (
+    ASPECT_RATIOS, DEFAULT_FINAL_PROVIDER, FINAL_PROVIDERS, FINAL_RESOLUTION, image_size,
+)
 from app.assets.video import DEFAULT_DURATION, DEFAULT_VIDEO_MODEL, DURATIONS, VIDEO_MODELS
 from app.assets.worlds import (
     child_dir, existing_dir, move_to_deleted, new_child_dir, read_world, subfolders, world_dir, write_json,
@@ -54,6 +64,10 @@ EPISODE_FILE = "episode.json"
 LEGACY_SCRIPT_FILE = "script.json"
 SHOTS_DIR = "shots"
 VERSIONS_DIR = ".versions"
+
+#: What a shot can be, as the pages name it. Only ``animation`` is generated; the others are inserts.
+SHOT_TYPES = {"animation": "Animation", "graphics": "Motion graphics", "footage": "Footage"}
+INSERT_TYPES = ("graphics", "footage")
 
 #: Note key -> the world folder its names refer to.
 TAG_FOLDERS = {"loc": "locations", "chars": "characters", "objs": "objects"}
@@ -240,10 +254,11 @@ def _view(world: str, episode: str, text: str, meta: Dict) -> Dict:
             seen.add(shot_id)
             duration = _int_duration(shot_note.get("dur", DEFAULT_DURATION))
             if duration not in DURATIONS:
-                problems.append({"line": raw_shot["end"], "message": f"A clip can be {', '.join(map(str, DURATIONS))} "
+                problems.append({"line": raw_shot["end"], "message": f"A shot can be {DURATIONS[0]} to {DURATIONS[-1]} "
                                  f"seconds long, not {shot_note.get('dur')!r}: {DEFAULT_DURATION} is used."})
                 duration = DEFAULT_DURATION
             files = meta["shots"].get(shot_id, {}) if shot_id else {}
+            shot_type = shot_note.get("type") if shot_note.get("type") in SHOT_TYPES else "animation"
             shot = {
                 "id": shot_id,
                 "number": shot_number,
@@ -253,6 +268,8 @@ def _view(world: str, episode: str, text: str, meta: Dict) -> Dict:
                 "objects": list(shot_note.get("objs", [])),
                 "tagged": "chars" in shot_note or "objs" in shot_note,
                 "tags_manual": bool(files.get("tags_manual")),
+                "type": shot_type,
+                "insert": shot_type in INSERT_TYPES,
                 "duration": duration,
                 "end_on_next": bool(files.get("end_on_next")),
                 "line": raw_shot["start"],
@@ -260,6 +277,7 @@ def _view(world: str, episode: str, text: str, meta: Dict) -> Dict:
                 "video": files.get("video"),
                 "final_path": _file(world, episode, files.get("final")),
                 "video_path": _file(world, episode, files.get("video")),
+                "card_path": _file(world, episode, files.get("card")),
             }
             check = files.get("check") or {}
             shot["missing"] = check.get("missing") if check.get("hash") == _text_hash(raw_shot) else None
@@ -268,6 +286,8 @@ def _view(world: str, episode: str, text: str, meta: Dict) -> Dict:
                 files.get("final_hash") != fingerprint(scene, shot)
                 or files.get("final_ratio", meta["aspect_ratio"]) != meta["aspect_ratio"]
             )
+            shot["card_stale"] = shot["insert"] and (
+                not shot["card_path"] or files.get("card_hash") != card_fingerprint(scene, shot, meta))
             shot["_files"] = files
             for key, field in (("chars", "characters"), ("objs", "objects")):
                 for name in shot[field]:
@@ -298,6 +318,7 @@ def _view(world: str, episode: str, text: str, meta: Dict) -> Dict:
         for shot_id, files in meta["shots"].items()
         if shot_id not in in_script and (files.get("final") or files.get("video"))
     ]
+    inserts = {shot["line"] for scene in scenes for shot in scene["shots"] if shot["insert"]}
     return {
         "name": episode,
         "title": parsed["title"] or episode,
@@ -307,7 +328,7 @@ def _view(world: str, episode: str, text: str, meta: Dict) -> Dict:
         "video_model": meta["video_model"],
         "text": fountain.strip_notes(text),
         "scenes": scenes,
-        "lint": parsed["lint"],
+        "lint": _without_part_lint(parsed["lint"], inserts),
         "problems": _dedupe(problems),
         "needs_reprocess": needs_ids + sum(
             1 for scene in scenes for shot in scene["shots"] if not shot["tagged"] or shot["missing"] is None
@@ -315,6 +336,12 @@ def _view(world: str, episode: str, text: str, meta: Dict) -> Dict:
         "needs_ids": needs_ids,
         "unlinked": [entry for entry in unlinked if entry["final_path"] or entry["video_path"]],
     }
+
+
+def _without_part_lint(lint: List[Dict], inserts: set) -> List[Dict]:
+    """``lint`` without the ``Frame:``/``Animation:`` problems of inserts (by their first line): nothing is
+    generated from an insert, so it needs neither."""
+    return [item for item in lint if not (item.get("part") and item["line"] in inserts)]
 
 
 def _dedupe(problems: List[Dict]) -> List[Dict]:
@@ -359,8 +386,15 @@ def preview(world: str, episode: str, text: str) -> Dict:
     """What saving ``text`` would change (no AI, nothing written), its lint and its preview elements."""
     current, meta = _read(world, episode)
     old, new = fountain.parse(current), fountain.parse(fountain.strip_notes(text))
-    summary = sync.match(old, new)["summary"]
-    return {"summary": _describe(summary, old, meta), "lint": new["lint"], "elements": new["elements"]}
+    matched = sync.match(old, new)
+    # A shot that matches an insert is still one, so its missing Frame: and Animation: lines are not flagged.
+    inserts = {
+        shot["start"]
+        for number, scene in enumerate(new["scenes"]) for shot, pair in zip(scene["shots"], matched["shots"][number])
+        if pair and old["scenes"][pair[0]]["shots"][pair[1]]["note"].get("type") in INSERT_TYPES
+    }
+    return {"summary": _describe(matched["summary"], old, meta), "lint": _without_part_lint(new["lint"], inserts),
+            "elements": new["elements"]}
 
 
 def _describe(summary: Dict, old: Dict, meta: Dict) -> Dict:
@@ -531,13 +565,16 @@ def _edit_notes(world: str, episode: str, change: Callable[[List[Dict], List[Lis
 
 def set_shot(world: str, episode: str, shot_id: str, *, duration: Optional[int] = None,
              end_on_next: Optional[bool] = None, characters: Optional[List[str]] = None,
-             objects: Optional[List[str]] = None) -> Dict:
-    """Change a shot's clip length, tags (by hand: the model will not change them again) or "end on the next frame"."""
+             objects: Optional[List[str]] = None, shot_type: Optional[str] = None) -> Dict:
+    """Change a shot's clip length, tags (by hand: the model will not change them again), type or
+    "end on the next frame"."""
     if duration is not None and duration not in DURATIONS:
-        raise ValueError(f"duration must be one of {list(DURATIONS)} seconds")
+        raise ValueError(f"duration must be {DURATIONS[0]} to {DURATIONS[-1]} seconds")
+    if shot_type is not None and shot_type not in SHOT_TYPES:
+        raise ValueError(f"a shot's type must be one of {list(SHOT_TYPES)}")
     with _lock:
         find_shot(read_episode(world, episode), shot_id)
-        if duration is not None or characters is not None or objects is not None:
+        if duration is not None or characters is not None or objects is not None or shot_type is not None:
             def change(_: List[Dict], shot_notes: List[List[Dict]]) -> None:
                 for note in (note for notes in shot_notes for note in notes if note.get("id") == shot_id):
                     if duration is not None:
@@ -548,6 +585,8 @@ def set_shot(world: str, episode: str, shot_id: str, *, duration: Optional[int] 
                     if objects is not None:
                         note["objs"] = objects
                         note.setdefault("chars", [])
+                    if shot_type is not None:
+                        note["type"] = shot_type if shot_type != "animation" else None
             _edit_notes(world, episode, change)
         _, meta = _read(world, episode)
         entry = meta["shots"].setdefault(shot_id, {})
@@ -598,8 +637,8 @@ def set_settings(world: str, episode: str, aspect_ratio: Optional[str] = None,
 
 def set_shot_file(world: str, episode: str, shot_id: str, field: str, path: Path,
                   final_provider: Optional[str] = None, video_model: Optional[str] = None) -> Dict:
-    """Point a shot's ``final`` or ``video`` at a new file in its episode, with the fingerprint it was made from.
-    The previous file stays on disk."""
+    """Point a shot's ``final``, ``video`` or ``card`` at a new file in its episode, with the fingerprint it was made
+    from. The previous file stays on disk."""
     with _lock:
         text, meta = _read(world, episode)
         scene, shot, following = find_shot(_view(world, episode, text, meta), shot_id)
@@ -608,6 +647,8 @@ def set_shot_file(world: str, episode: str, shot_id: str, field: str, path: Path
         if field == "final":
             entry["final_hash"] = fingerprint(scene, shot)
             entry["final_ratio"] = meta["aspect_ratio"]
+        elif field == "card":
+            entry["card_hash"] = card_fingerprint(scene, shot, meta)
         else:
             entry["video_hash"] = video_fingerprint(scene, shot, end_frame(shot, following))
             entry["video_final"] = entry.get("final")
@@ -615,6 +656,38 @@ def set_shot_file(world: str, episode: str, shot_id: str, field: str, path: Path
             meta["final_provider"] = final_provider
         if video_model:
             meta["video_model"] = video_model
+        _write_meta(world, episode, meta)
+        return read_episode(world, episode)
+
+
+def card_size(meta: Dict) -> tuple[int, int]:
+    """An insert card's size: the size of the episode's frames, so it sits in the timeline like one."""
+    return image_size(meta["final_provider"], meta["aspect_ratio"], FINAL_RESOLUTION)
+
+
+def card_fingerprint(scene: Dict, shot: Dict, meta: Dict) -> str:
+    """What an insert's card shows: if this changes, the card is drawn again."""
+    data = [f"{scene['number']}.{shot['number']}", shot["type"], scene["heading"], shot["action"], shot["duration"],
+            card_size(meta)]
+    return hashlib.sha1(json.dumps(data).encode()).hexdigest()[:16]
+
+
+def render_cards(world: str, episode: str) -> Dict:
+    """Draw the card of every insert that has none, or whose card no longer matches it (its number, type, text,
+    length or the episode's frame size changed). Free and local. Returns the episode."""
+    with _lock:
+        text, meta = _read(world, episode)
+        view = _view(world, episode, text, meta)
+        for scene in view["scenes"]:
+            for shot in scene["shots"]:
+                if not (shot["id"] and shot["card_stale"]):
+                    continue
+                path = shots_dir(world, episode) / f"{secrets.token_hex(4)}-{shot['id']}-card.png"
+                cards.render(path, card_size(meta), f"{scene['number']}.{shot['number']}", SHOT_TYPES[shot["type"]],
+                             scene["heading"], shot["action"], shot["duration"])
+                entry = meta["shots"].setdefault(shot["id"], {})
+                entry["card"] = path.relative_to(episode_dir(world, episode)).as_posix()
+                entry["card_hash"] = card_fingerprint(scene, shot, meta)
         _write_meta(world, episode, meta)
         return read_episode(world, episode)
 
