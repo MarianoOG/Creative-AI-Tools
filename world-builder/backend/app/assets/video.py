@@ -1,11 +1,12 @@
-"""Shot videos with Runware (MiniMax H3 Fast or Gemini Omni Flash 1.2): a shot's final frame, animated.
+"""Shot videos with Runware (Sand AI MAGI-2, MiniMax H3 Fast or Gemini Omni Flash 1.2): a shot's final frame, animated.
 
 A video starts from the shot's final frame (its first frame) and is prompted
 with the shot's text (the scene's heading and summary, the shot's action and
 its tagged cast) and the world's style. The camera moves only as the action
-says; a shot that says nothing about it keeps the camera still. H3 Fast renders at 768p, the highest
-resolution it offers; Omni Flash at 720p. Neither has dialogue or voices (Omni Flash makes sound
-natively and has no switch for it, so the prompt asks for ambient sound only). The file is saved in the scene folder as
+says; a shot that says nothing about it keeps the camera still. MAGI-2 renders at 1080p, in the size it
+lists for the episode's aspect ratio; H3 Fast at 768p, the highest resolution it offers; Omni Flash at 720p.
+None has dialogue or voices (MAGI-2 and Omni Flash make sound natively, so the prompt asks for ambient
+sound only). The file is saved in the scene folder as
 ``{uuid8}-{shot}-video.mp4``; every render gets a new uuid, so nothing is overwritten.
 
 Videos take minutes, so the task is sent with async delivery and polled with
@@ -32,6 +33,13 @@ from app.assets.generation import RUNWARE_URL, _api_key
 #: resolution, only used for the price shown before a render and when Runware reports no cost;
 #: the logged figure is the billed one. ``durations`` are the clip lengths it renders from a frame.
 VIDEO_MODELS: Dict[str, Dict[str, Any]] = {
+    "magi-2": {
+        "air": "sandai:magi@2", "name": "MAGI-2", "resolution": "1080p",
+        "usd_per_second": 0.08,  # checked 2026-12-07
+        "durations": tuple(range(4, 31)),
+        # It takes a width and height (from this list) instead of a resolution. Its widest is ~21:9.
+        "sizes": {"16:9": (1920, 1080), "1:1": (1440, 1440), "9:16": (1080, 1920), "3:1": (2206, 946)},
+    },
     "minimax-h3-fast": {
         "air": "minimax:h3@fast", "name": "MiniMax H3 Fast", "resolution": "768p",
         "usd_per_second": 0.08,  # checked 2026-11-08
@@ -43,11 +51,10 @@ VIDEO_MODELS: Dict[str, Dict[str, Any]] = {
         "durations": (5, 6, 8, 10),
     },
 }
-DEFAULT_VIDEO_MODEL = "minimax-h3-fast"
-#: Clip lengths a shot can have (every length some model renders); a shot starts at the shortest.
-#: Lengths a shot can have in the script: any whole second up to the longest clip. A model renders the shortest
-#: length it has that fits (:func:`render_seconds`); the editor trims the clip to the shot.
-DURATIONS = tuple(range(1, 16))
+DEFAULT_VIDEO_MODEL = "magi-2"
+#: Lengths a shot can have in the script: any whole second up to the longest clip any model renders. A model
+#: renders the shortest length it has that fits (:func:`render_seconds`); the editor trims the clip to the shot.
+DURATIONS = tuple(range(1, max(max(model["durations"]) for model in VIDEO_MODELS.values()) + 1))
 DEFAULT_DURATION = 5
 
 
@@ -56,10 +63,11 @@ def render_seconds(duration: int, model: str) -> Optional[int]:
     least that long. ``None`` when the shot is longer than any it has."""
     return next((seconds for seconds in VIDEO_MODELS[model]["durations"] if seconds >= duration), None)
 
-#: The frame is sent at about the output size: a 2K still would only add upload time.
+#: The frame is sent at about the output size: a 2K still would only add upload time. Models
+#: with ``sizes`` get it fitted to the video's size instead.
 _FRAME_MAX_SIDE = 1366
-#: How long to wait for one video, and how often to ask.
-_TIMEOUT_SECONDS = 540
+#: How long to wait for one video, and how often to ask. A 30 s MAGI-2 clip can take well over ten minutes.
+_TIMEOUT_SECONDS = 1500
 _POLL_SECONDS = 5
 
 #: Comes after the shot and the style, so it has the last word on what moves and what is heard.
@@ -87,10 +95,10 @@ def price(duration: int, model: str = DEFAULT_VIDEO_MODEL) -> float:
     return round(VIDEO_MODELS[model]["usd_per_second"] * duration, 4)
 
 
-def _frame_data_uri(frame: Path) -> str:
-    """The final frame as a JPEG data URI, scaled down so its longest side is at most ``_FRAME_MAX_SIDE``."""
+def _frame_data_uri(frame: Path, box: Tuple[int, int] = (_FRAME_MAX_SIDE, _FRAME_MAX_SIDE)) -> str:
+    """The final frame as a JPEG data URI, scaled down to fit in ``box``."""
     image = Image.open(frame).convert("RGB")
-    image.thumbnail((_FRAME_MAX_SIDE, _FRAME_MAX_SIDE))
+    image.thumbnail(box)
     buffer = BytesIO()
     image.save(buffer, "JPEG", quality=92)
     return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
@@ -124,12 +132,14 @@ def _video_result(task_uuid: str) -> Optional[Dict]:
 
 
 def _runware_video(prompt: str, frame: Path, duration: int, model: str,
-                   end_frame: Optional[Path] = None) -> Tuple[bytes, Optional[float]]:
+                   end_frame: Optional[Path] = None, ratio: str = "16:9") -> Tuple[bytes, Optional[float]]:
     import httpx
 
-    frames = [{"image": _frame_data_uri(frame), "frame": "first"}]
+    size = VIDEO_MODELS[model].get("sizes", {}).get(ratio)
+    box = size or (_FRAME_MAX_SIDE, _FRAME_MAX_SIDE)
+    frames = [{"image": _frame_data_uri(frame, box), "frame": "first"}]
     if end_frame:
-        frames.append({"image": _frame_data_uri(end_frame), "frame": "last"})
+        frames.append({"image": _frame_data_uri(end_frame, box), "frame": "last"})
     task_uuid = str(uuid.uuid4())
     task: Dict[str, Any] = {
         "taskType": "videoInference",
@@ -137,7 +147,6 @@ def _runware_video(prompt: str, frame: Path, duration: int, model: str,
         "model": VIDEO_MODELS[model]["air"],
         "positivePrompt": prompt,
         "duration": duration,
-        "resolution": VIDEO_MODELS[model]["resolution"],
         "inputs": {"frameImages": frames},
         "outputType": "URL",
         "outputFormat": "MP4",
@@ -146,6 +155,10 @@ def _runware_video(prompt: str, frame: Path, duration: int, model: str,
         # Reports the exact USD this task billed, on the video result.
         "includeCost": True,
     }
+    if size:
+        task["width"], task["height"] = size
+    else:
+        task["resolution"] = VIDEO_MODELS[model]["resolution"]
     _post([task])
 
     deadline = time.monotonic() + _TIMEOUT_SECONDS
@@ -167,10 +180,11 @@ def _runware_video(prompt: str, frame: Path, duration: int, model: str,
 
 def generate_video(world: str, label: str, description: str, style: str, frame: Path, directory: Path,
                    duration: int = DEFAULT_DURATION, end_frame: Optional[Path] = None,
-                   model: str = DEFAULT_VIDEO_MODEL) -> Path:
+                   model: str = DEFAULT_VIDEO_MODEL, ratio: str = "16:9") -> Path:
     """Render one shot video from its final ``frame`` and save it as ``{uuid8}-{label}.mp4`` in ``directory``.
 
-    With ``end_frame`` (the next shot's final frame) the clip ends on it.
+    With ``end_frame`` (the next shot's final frame) the clip ends on it. ``ratio`` is the episode's
+    (``"16:9"``, ...): models that take a size render the one they list for it.
 
     Raises if Runware fails; nothing is written then. What it billed is appended to ``world``'s cost log.
     """
@@ -180,7 +194,7 @@ def generate_video(world: str, label: str, description: str, style: str, frame: 
         raise ValueError(f"{VIDEO_MODELS[model]['name']} renders clips of "
                          f"{', '.join(map(str, VIDEO_MODELS[model]['durations']))} seconds, not {duration}")
     prompt = build_video_prompt(description, style)
-    data, cost = _runware_video(prompt, frame, duration, model, end_frame)
+    data, cost = _runware_video(prompt, frame, duration, model, end_frame, ratio)
     path = directory / f"{uuid.uuid4().hex[:8]}-{label}.mp4"
     directory.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data)

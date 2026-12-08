@@ -1,13 +1,13 @@
 """Video: each shot's final frame animated into a clip, and a zip of them all.
 
-Like the Script and Storyboard pages, the episode, the model (Runware MiniMax H3
-Fast at 768p or Gemini Omni Flash 1.2 at 720p, kept per episode) and Export
-timeline are in the sidebar, and a bar at the top (which stays on screen as the
-page scrolls) says how many videos are up to date and has Generate for the
-pending ones. A shot is 1 to 15 seconds long; its clip renders at the model's
-shortest length that fits (5 s for anything up to 5) and the editor trims it to
-the shot. Omni Flash renders up to 10 seconds from a frame, so longer shots
-need H3 Fast (or a shorter length).
+Like the Script and Storyboard pages, the episode, the model (Runware MAGI-2 at
+1080p, the default, MiniMax H3 Fast at 768p or Gemini Omni Flash 1.2 at 720p,
+kept per episode) and Export timeline are in the sidebar, and a bar at the top
+(which stays on screen as the page scrolls) says how many videos are up to date
+and has Generate for the pending ones. A shot is 1 to 30 seconds long; its clip
+renders at the model's shortest length that fits (MAGI-2 any length from 4 to 30
+s; H3 Fast 5, 6, 8, 10 or 15; Omni Flash up to 10 from a frame) and the editor
+trims it to the shot. A shot longer than a model's longest clip needs another.
 
 Each shot is a row: its frame on the left, its video on the right, so a
 video that is missing, or out of date (made from another frame, or before the
@@ -52,6 +52,14 @@ def clip_price(model: Dict, shot: Dict) -> float:
     return model['usd_per_second'] * (render_seconds(model, shot) or shot['duration'])
 
 
+def lengths(model: Dict) -> str:
+    """The clip lengths ``model`` renders: "4 to 30 s" for a run of seconds, "5, 6, 8, 10 or 15 s" otherwise."""
+    durations = sorted(model['durations'])
+    if durations == list(range(durations[0], durations[-1] + 1)):
+        return f"{durations[0]} to {durations[-1]} s"
+    return f"{', '.join(map(str, durations[:-1]))} or {durations[-1]} s"
+
+
 def renders(model: Dict, shot: Dict) -> bool:
     """Whether ``model`` renders a clip at least as long as the shot."""
     return render_seconds(model, shot) is not None
@@ -85,7 +93,7 @@ def render_controls(world: str, episode: str, shot: Dict, video: Dict, model: Di
     trimmed = seconds is not None and seconds != shot['duration']
     return button_col.button(
         f"{label} · {money(clip_price(model, shot))}", key=f"video_{shot['id']}", width='stretch', disabled=too_long,
-        help=f"{model['name']} renders up to {max(model['durations'])} s: shorten the clip or pick another model."
+        help=f"{model['name']} renders {lengths(model)}: shorten the shot or pick another model."
         if too_long else f"Renders {seconds} s; the editor trims it to {shot['duration']} s." if trimmed else None,
     )
 
@@ -182,7 +190,8 @@ def render_sidebar(world: str, episode: str, script: Dict, video: Dict, type_nam
         )
         model = models[name]
         st.caption(f"**{money(model['usd_per_second'])} per second** of clip (list price; the billed figure is "
-                   f"logged). Up to {max(model['durations'])} s, at least {min(model['durations'])} s (a shorter shot is trimmed in the edit), no voices. The camera moves only as each "
+                   f"logged). {lengths(model).capitalize()} (a shorter shot renders at the shortest and is trimmed "
+                   "in the edit), no voices. The camera moves only as each "
                    "shot's action says.")
         files = timeline_files(script)
         has_shots = bool(shots_in_order(script))
@@ -230,7 +239,7 @@ def main() -> None:
         if stale:
             status.append(f"{len(stale)} out of date")
         if too_long:
-            status.append(f"{len(too_long)} too long for {model['name']}")
+            status.append(f"{len(too_long)} of a length {model['name']} cannot render")
         if len(framed) < len(shots):
             status.append(f"{plural(len(shots) - len(framed), 'shot')} without a frame yet")
         if inserts:
