@@ -9,13 +9,13 @@ def init_session_state() -> None:
     defaults = {
         # The world every page shows, and the one new assets are written into.
         'current_world': None,
-        # The episode the Script and Storyboard pages open on.
-        'current_episode': None,
+        # The piece the Script, Storyboard and Video pages open on.
+        'current_piece': None,
         # The (asset_type, name) the Asset page opens on.
         'current_asset': None,
         # Bumped on every Script page save, restore or discard, so the editor reloads from the saved script.
         'script_revision': 0,
-        # (world, episode) -> the Script editor's unsaved text, kept while you visit other pages.
+        # (world, piece) -> the Script editor's unsaved text, kept while you visit other pages.
         'drafts': {},
         # One-shot (kind, text) message shown after the rerun that caused it.
         'notice': None,
@@ -39,6 +39,6 @@ def show_notice() -> None:
 
 
 def select_world(world: str) -> None:
-    """Switch every page to ``world``. The episode picked in the old one does not carry over."""
+    """Switch every page to ``world``. The piece picked in the old one does not carry over."""
     st.session_state.current_world = world
-    st.session_state.current_episode = None
+    st.session_state.current_piece = None

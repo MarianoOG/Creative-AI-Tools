@@ -29,7 +29,7 @@ from app.assets.prompt_manager import build_prompt
 
 RUNWARE_URL = "https://api.runware.ai/v1"
 
-#: Model key (what ``world.json``, ``episode.json`` and the API call ``provider``) -> its Runware model,
+#: Model key (what ``world.json``, ``piece.json`` and the API call ``provider``) -> its Runware model,
 #: the name the forms show, and the most reference images it takes. Price hints are rough; the exact
 #: figure is logged after each render.
 MODELS: Dict[str, Dict[str, Any]] = {
@@ -101,7 +101,7 @@ QUALITY: dict[str, tuple[str, Optional[str]]] = {
 }
 
 #: Objects are always rendered like this; characters and locations as a ``panorama``
-#: (see :data:`PANORAMIC_ASSETS`); final frames take their ratio from the episode.
+#: (see :data:`PANORAMIC_ASSETS`); final frames take their ratio from the piece.
 ASSET_ASPECT_RATIO = "landscape"
 #: Asset types rendered as a 3:1 ``panorama``: a location's whole place, and a character's
 #: sheet (three full-body views and a close-up of the face).

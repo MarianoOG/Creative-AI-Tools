@@ -53,7 +53,7 @@ st.html(
         border-color: #ededee;
         color: #0e0e10;
     }
-    /* An episode card's synopsis: at most three lines, and always three lines tall so cards line up */
+    /* A piece card's synopsis: at most three lines, and always three lines tall so cards line up */
     .synopsis {
         display: -webkit-box;
         -webkit-line-clamp: 3;

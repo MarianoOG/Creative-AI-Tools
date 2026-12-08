@@ -95,52 +95,54 @@ def test_older_locations_keep_their_first_image_as_base(monkeypatch):
     assert base64.b64decode(sent[1]["inputs"]["referenceImages"][0].split(",", 1)[1])[:2] == b"\xff\xd8"
 
 
-def test_each_video_model_refuses_lengths_it_cannot_render(tmp_path):
+def test_clip_lengths_and_reference_limit(tmp_path):
     import pytest
 
     from app.assets import video
 
     frame = tmp_path / "frame.jpg"
-    with pytest.raises(ValueError, match="at most|not 15"):
-        video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=15,
-                             model="gemini-omni-flash-1.2")
-    assert video.price(10, "gemini-omni-flash-1.2") == 0.7
-    with pytest.raises(ValueError, match="not 7"):
-        video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=7, model="minimax-h3-fast")
     with pytest.raises(ValueError, match="not 31"):
-        video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=31, model="magi-2")
-    # A shot can be any length up to the longest clip; MAGI-2 renders 4 s for a shorter one.
-    assert video.DEFAULT_VIDEO_MODEL == "magi-2" and video.DURATIONS == tuple(range(1, 31))
-    assert video.render_seconds(1, "magi-2") == 4
-    assert video.DEFAULT_DURATION == 5
+        video.generate_video("w", "c-clip", "A shot.", [], [], "flat", tmp_path, duration=31)
+    with pytest.raises(ValueError, match="not 3"):
+        video.generate_video("w", "c-clip", "A shot.", [], [], "flat", tmp_path, duration=3)
+    with pytest.raises(ValueError, match="at most 10"):
+        video.generate_video("w", "c-clip", "A shot.", ["x"] * 11, [frame] * 11, "flat", tmp_path, duration=10)
+    assert video.DEFAULT_VIDEO_MODEL == "magi-2" and video.DURATIONS == tuple(range(4, 31))
+    assert video.DEFAULT_DURATION == 10 and video.price(10) == 0.8
 
 
-def test_magi_renders_the_episode_size_and_the_others_a_resolution(monkeypatch, tmp_path):
+def test_a_clip_is_sent_its_references_and_says_which_is_which(monkeypatch, tmp_path):
     from app.assets import video
 
-    frame = tmp_path / "frame.jpg"
-    frame.write_bytes(_jpeg(2752, 1536))
+    sheet, frame = tmp_path / "sheet.jpg", tmp_path / "frame.jpg"
+    sheet.write_bytes(_jpeg(3072, 1024))
+    frame.write_bytes(_jpeg(1360, 768))
     sent = []
 
     def fake_post(tasks):
         sent.extend(tasks)
         if tasks[0]["taskType"] == "getResponse":
             return {"data": [{"taskUUID": tasks[0]["taskUUID"], "videoBase64Data": base64.b64encode(b"mp4").decode(),
-                              "cost": 0.32}]}
+                              "cost": 0.8}]}
         return {"data": []}
 
     monkeypatch.setattr(video, "_post", fake_post)
     monkeypatch.setattr(video, "_POLL_SECONDS", 0)
     monkeypatch.setattr(video.costs, "record", lambda *args, **kwargs: None)
 
-    video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=4, ratio="9:16")
+    path = video.generate_video("w", "c1-clip", "INT. KITCHEN - DAY\n\nMara walks in.", ["mara (character design)",
+                                "key frame of shot 1.1"], [sheet, frame], "flat", tmp_path, duration=10, ratio="9:16")
     task = sent[0]
-    assert task["model"] == "sandai:magi@2" and task["duration"] == 4
-    assert (task["width"], task["height"]) == (1080, 1920) and "resolution" not in task
+    assert path.read_bytes() == b"mp4" and path.name.endswith("-c1-clip.mp4")
+    assert task["model"] == "sandai:magi@2" and task["duration"] == 10
+    assert (task["width"], task["height"]) == (1080, 1920)
+    assert len(task["inputs"]["referenceImages"]) == 2 and "frameImages" not in task["inputs"]
+    prompt = task["positivePrompt"]
+    assert prompt.startswith("Reference images, in order:\nImage 1: mara (character design)\nImage 2: key frame")
+    assert "Mara walks in." in prompt and "Style: flat" in prompt and "no voices" in prompt
     sent.clear()
-    video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=5, model="minimax-h3-fast")
-    assert sent[0]["resolution"] == "768p" and "width" not in sent[0]
-
+    video.generate_video("w", "c1-clip", "Mara walks in.", [], [], "flat", tmp_path, duration=4)
+    assert "inputs" not in sent[0] and "Reference images" not in sent[0]["positivePrompt"]
 
 
 def test_characters_render_as_wide_sheets_with_a_face_close_up(monkeypatch):

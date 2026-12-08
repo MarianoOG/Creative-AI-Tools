@@ -65,7 +65,7 @@ def world_settings(entry: Dict) -> None:
         notify('success', f"Saved **{renamed}**.")
     with delete_col.popover(":material/delete:", width='stretch', help="Delete"):
         st.warning(f"Removes **{world}**, its {plural(entry['asset_count'], 'asset')} and "
-                   f"{plural(entry['episode_count'], 'episode')} from the app. Its folder is kept, hidden.")
+                   f"{plural(entry['piece_count'], 'piece')} from the app. Its folder is kept, hidden.")
         if st.button("Delete world", icon=":material/delete:"):
             try:
                 api.delete(f"/worlds/{world}")

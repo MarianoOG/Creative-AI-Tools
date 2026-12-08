@@ -1,68 +1,49 @@
-"""Video: each shot's final frame animated into a clip, and a zip of them all.
+"""Video: a video piece's clips, each checked and then made in one render.
 
-Like the Script and Storyboard pages, the episode, the model (Runware MAGI-2 at
-1080p, the default, MiniMax H3 Fast at 768p or Gemini Omni Flash 1.2 at 720p,
-kept per episode) and Export timeline are in the sidebar, and a bar at the top
-(which stays on screen as the page scrolls) says how many videos are up to date
-and has Generate for the pending ones. A shot is 1 to 30 seconds long; its clip
-renders at the model's shortest length that fits (MAGI-2 any length from 4 to 30
-s; H3 Fast 5, 6, 8, 10 or 15; Omni Flash up to 10 from a frame) and the editor
-trims it to the shot. A shot longer than a model's longest clip needs another.
+A clip is one section of the script (``# Title``; with no sections, the whole
+piece), one multi-shot video that cuts between its shots as its text goes. It
+is made by MAGI-2 at 1080p in the piece's aspect ratio, from:
 
-Each shot is a row: its frame on the left, its video on the right, so a
-video that is missing, or out of date (made from another frame, or before the
-shot or its length changed: flagged), stands out. A clip starts from the
-shot's final frame and is prompted with the world's style and the shot's text
-(the scene's heading and summary, the shot's action and tagged cast), with no
-dialogue or voices. The camera moves only as the action says. Each shot's clip
-length is saved in the script (it is also on the Script page's Shots tab). A shot needs its final frame first (the Storyboard page). Every
-clip is a paid render, so its price is shown before each button; the billed
-figure lands in the world's cost log.
+- its **text**: scene headings and summaries and each shot's action (dialogue
+  is never sent: no voices),
+- its **reference images**, at most 10: the preferred (or tagged) image of
+  every character and object tagged on its shots and of its scenes' locations,
+  then its shots' key frames (from the Storyboard; untick one to leave it out),
+- its **length**: 4 to 30 seconds, paid per second,
+- the world's style.
 
-An insert (motion graphics or footage) is never rendered: its row shows its
-card, a black image at the episode's frame size with its number, type, length
-and text, drawn for free. Export timeline zips every video and card in story
-order with ``timeline.csv``: each shot's start, length, type and file, so
-whoever makes the inserts has each brief beside its slot.
+Each clip is a card: its text and length, its references, then **Check** and
+**Generate**. Check runs Jev and Gemini at once: Jev adds the tags it finds
+(never removing one: remove them on the Storyboard) and says what the text
+does not say yet; Gemini lists the assets the world lacks and what to build
+elsewhere (voice-over, on-screen text, motion graphics, footage, music, sound
+effects). Generate is enabled once the clip has a check of its current text.
+A new render replaces the clip's video in the app; the old file stays on disk.
+
+Export clips (sidebar) zips every video, named in order, with ``clips.csv``
+(the timeline) and ``assets.csv`` (what the checks said to build elsewhere).
 """
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, Tuple
 
 import streamlit as st
 
 import api
-from shared.state import show_notice
+from shared.state import notify, show_notice
 from shared.story import (
-    build_zip, draw_cards, episode_url, excerpt, generate_shots, pick_episode, save_shot_setting, shot_label,
-    shots_in_order, timeline_csv, timeline_files,
+    active_renders, assets_csv, build_zip, clip_files, clips_csv, md, pick_piece, piece_url, render_activity,
+    render_check, render_key, run_check, save_setting, shot_label,
 )
 from shared.ui import plural, top_bar
 from shared.worlds import render_world_switcher
 
+#: Reference thumbnails per row.
+REFERENCE_COLUMNS = 5
 
-def render_seconds(model: Dict, shot: Dict) -> Optional[int]:
-    """How long a clip ``model`` renders for the shot: its shortest length that fits, ``None`` if none does.
-    The editor trims the clip to the shot."""
-    return next((seconds for seconds in model['durations'] if seconds >= shot['duration']), None)
-
-
-def clip_price(model: Dict, shot: Dict) -> float:
-    return model['usd_per_second'] * (render_seconds(model, shot) or shot['duration'])
-
-
-def lengths(model: Dict) -> str:
-    """The clip lengths ``model`` renders: "4 to 30 s" for a run of seconds, "5, 6, 8, 10 or 15 s" otherwise."""
-    durations = sorted(model['durations'])
-    if durations == list(range(durations[0], durations[-1] + 1)):
-        return f"{durations[0]} to {durations[-1]} s"
-    return f"{', '.join(map(str, durations[:-1]))} or {durations[-1]} s"
-
-
-def renders(model: Dict, shot: Dict) -> bool:
-    """Whether ``model`` renders a clip at least as long as the shot."""
-    return render_seconds(model, shot) is not None
+KIND_BADGES = {'character': ":blue-badge[character]", 'location': ":green-badge[location]",
+               'object': ":orange-badge[object]", 'keyframe': ":violet-badge[key frame]"}
 
 
 def money(usd: float) -> str:
@@ -70,201 +51,164 @@ def money(usd: float) -> str:
     return f"\\${usd:.2f}"
 
 
-def render_controls(world: str, episode: str, shot: Dict, video: Dict, model: Dict, has_next_frame: bool) -> bool:
-    """One line: the clip length and "end on the next shot" toggle (saved as soon as either changes) and the priced
-    Generate or Regenerate button. The toggle needs a next shot with a final frame. Returns whether it was clicked."""
-    length_col, next_col, button_col = st.columns([2, 2, 4], vertical_alignment='center')
-    prefix = f"video_{world}_{episode}_{shot['id']}_"
-    length_col.selectbox(
-        "Length", video['durations'], index=video['durations'].index(shot['duration']),
-        format_func=lambda seconds: f"{seconds} s", label_visibility='collapsed', help="Clip length",
-        key=f"{prefix}duration_{shot['duration']}", on_change=save_shot_setting,
-        args=(world, episode, shot['id'], 'duration', f"{prefix}duration_{shot['duration']}"),
-    )
-    next_col.toggle(
-        "Next", value=shot['end_on_next'] and has_next_frame, disabled=not has_next_frame,
-        help="End the clip on the next shot's final frame" if has_next_frame
-        else "Needs a next shot with a final frame", key=f"{prefix}end_on_next", on_change=save_shot_setting,
-        args=(world, episode, shot['id'], 'end_on_next', f"{prefix}end_on_next"),
-    )
-    label = "Regenerate" if shot.get('video_path') else "Generate"
-    too_long = not renders(model, shot)
-    seconds = render_seconds(model, shot)
-    trimmed = seconds is not None and seconds != shot['duration']
-    return button_col.button(
-        f"{label} · {money(clip_price(model, shot))}", key=f"video_{shot['id']}", width='stretch', disabled=too_long,
-        help=f"{model['name']} renders {lengths(model)}: shorten the shot or pick another model."
-        if too_long else f"Renders {seconds} s; the editor trims it to {shot['duration']} s." if trimmed else None,
-    )
+def render_references(world: str, piece: str, clip: Dict, shots: Dict[str, Tuple[Dict, Dict]],
+                      limit: int) -> None:
+    """The images sent with the clip, in the order they are sent, then the key frames left out."""
+    references = clip['references']
+    count = f"{len(references)} of {limit}"
+    st.markdown(f"**References** · :red[{count}: too many]" if len(references) > limit
+                else f"**References** · {count}")
+    for start in range(0, len(references), REFERENCE_COLUMNS):
+        for column, ref in zip(st.columns(REFERENCE_COLUMNS), references[start:start + REFERENCE_COLUMNS]):
+            with column:
+                st.image(str(api.file_path(ref['path'])), width='stretch')
+                st.caption(f"{KIND_BADGES.get(ref['kind'], '')} {md(ref['label'])}")
+                if ref['kind'] == "keyframe":
+                    st.button("Leave out", key=f"drop_{clip['id']}_{ref['ref']}", icon=":material/remove:",
+                              on_click=set_keyframe, args=(world, piece, ref['ref'], False), width='stretch')
+    if not references:
+        st.caption("No images to send yet: tag the shots and scenes (Storyboard, or Check), and give each tagged "
+                   "asset an image.")
+    if clip['without_image']:
+        st.caption(":material/image_not_supported: Tagged but with no image, so not sent: "
+                   + ", ".join(clip['without_image']))
+    left_out = [shots[shot_id] for shot_id in clip['shots'] if shot_id in shots
+                and shots[shot_id][1].get('final_path') and not shots[shot_id][1]['keyframe']]
+    if left_out:
+        st.caption("Key frames left out:")
+        for start in range(0, len(left_out), REFERENCE_COLUMNS):
+            for column, (scene, shot) in zip(st.columns(REFERENCE_COLUMNS), left_out[start:start + REFERENCE_COLUMNS]):
+                column.button(f"Send shot {shot_label(scene, shot)}", key=f"add_{clip['id']}_{shot['id']}",
+                              icon=":material/add:", on_click=set_keyframe, args=(world, piece, shot['id'], True),
+                              width='stretch')
 
 
-def is_stale(shot: Dict) -> bool:
-    """True when the video was made from another frame, or before the shot or its length changed."""
-    return bool(shot.get('video_path')) and shot['video_stale']
+def set_keyframe(world: str, piece: str, shot_id: str, value: bool) -> None:
+    try:
+        api.patch(f"{piece_url(world, piece)}/shots/{shot_id}", json={'keyframe': value})
+    except api.ApiError as exc:
+        st.session_state.notice = ('error', f"Could not change the key frame: {exc}")
 
 
-def shot_caption(scene: Dict, shot: Dict) -> str:
-    return f"**{shot_label(scene, shot)}** · {excerpt(shot['action'])}"
+def render_clip(world: str, piece: str, clip: Dict, shots: Dict, options: Dict, busy: Dict[str, Dict]) -> None:
+    """One clip as a card. Check and Generate run right under their buttons, so their progress shows there.
+    ``busy`` is what is rendering for this piece now, by kind (``video``, ``check``)."""
+    video = options['video']
+    with st.container(border=True):
+        title_col, length_col = st.columns([4, 1], vertical_alignment='bottom')
+        title_col.markdown(f"### {clip['number']}. {md(clip['title'])}")
+        title_col.caption(f"{plural(clip['shot_count'], 'shot')} in {plural(len(clip['scenes']), 'scene')}"
+                          + (f" · its lines take ~{clip['spoken_seconds']:g} s to say" if clip['words'] else ""))
+        key = f"length_{world}_{piece}_{clip['id']}_{clip['duration']}"
+        length_col.selectbox("Length", video['durations'], index=video['durations'].index(clip['duration']),
+                             format_func=lambda seconds: f"{seconds} s", key=key,
+                             on_change=save_setting, args=(world, piece, f"clips/{clip['id']}", 'duration', key))
+        text_col, video_col = st.columns([3, 2], gap='medium')
+        with text_col:
+            st.code(clip['text'] or "(empty)", language=None, wrap_lines=True, height=min(360, 60 + 22 * (
+                clip['text'].count("\n") + 1)))
+        with video_col:
+            if clip['video_path']:
+                st.video(str(api.file_path(clip['video_path'])))
+                if clip['video_stale']:
+                    st.warning("Its text, length or references changed after this video.",
+                               icon=":material/sync_problem:")
+            else:
+                st.info("No video yet.", icon=":material/pending:")
+        render_references(world, piece, clip, shots, video['max_references'])
+
+        check_col, results_col = st.columns([1, 3], gap='medium')
+        with check_col:
+            current = clip['check'] is not None
+            if st.button("Check again" if current else "Check", icon=":material/fact_check:",
+                         key=f"check_{clip['id']}", type="secondary" if current else "primary", width='stretch',
+                         disabled=not clip['shot_count'],
+                         help="Jev tags the shots and says what the text does not say yet; Gemini lists missing "
+                              "assets and what to build elsewhere. A few seconds, nearly free."):
+                run_check(world, piece, "clips", clip['id'], f"clip {clip['number']}")
+            too_many = len(clip['references']) > video['max_references']
+            label = "Regenerate" if clip['video_path'] else "Generate"
+            if 'video' in busy:
+                st.info(f"Rendering · started {busy['video']['seconds'] // 60} min {busy['video']['seconds'] % 60:02} s "
+                        "ago. This page reloads when it is done.", icon=":material/progress_activity:")
+            elif st.button(f"{label} · {money(clip['price'])}", icon=":material/auto_awesome:",
+                         key=f"generate_{clip['id']}", type="primary" if current else "secondary",
+                         width='stretch', disabled=not current or too_many or not clip['shot_count'],
+                         help="Check the clip first." if not current else
+                         f"At most {video['max_references']} references." if too_many else
+                         f"{clip['duration']} s at {money(video['usd_per_second'])} per second."):
+                generate(world, piece, clip)
+        with results_col:
+            render_check(clip['check'], options['clip_checks'], options['elsewhere_kinds'], "clip")
+        st.markdown("**Next:** " + " ".join(f"{number}. {step}" for number, step in
+                                            enumerate(clip['next_steps'], start=1)))
 
 
-def render_shot(world: str, episode: str, scene: Dict, shot: Dict, video: Dict, model: Dict,
-                has_next_frame: bool) -> bool:
-    """One shot as a row: its frame on the left, its video on the right, then one line beneath each,
-    side by side: under the frame, a warning when the video is out of date; under the video, the clip length,
-    "end on the next frame" toggle and priced button. Returns whether the button was clicked."""
-    st.markdown(shot_caption(scene, shot))
-    frame_col, video_col = st.columns(2)
-    if not shot.get('final_path'):
-        frame_col.info("No final frame yet. Generate it on the Storyboard first.", icon=":material/image:")
-        video_col.caption("A video needs the frame first.")
-        return False
-    frame_col.image(str(api.file_path(shot['final_path'])), width='stretch')
-    if shot.get('video_path'):
-        video_col.video(str(api.file_path(shot['video_path'])))
-    else:
-        video_col.info("No video yet.", icon=":material/pending:")
-
-    warning_col, controls_col = st.columns(2, vertical_alignment='center')
-    if is_stale(shot):
-        warning_col.warning("The frame, the shot or its length changed after this video. Regenerate to match.",
-                            icon=":material/sync_problem:")
-    with controls_col:
-        return render_controls(world, episode, shot, video, model, has_next_frame)
+def generate(world: str, piece: str, clip: Dict) -> None:
+    with st.spinner(f"Rendering clip {clip['number']} ({clip['duration']} s)... this can take several minutes. "
+                    "You can keep working in another tab."):
+        try:
+            api.post(f"{piece_url(world, piece)}/clips/{clip['id']}/video")
+        except api.ApiError as exc:
+            notify('error', f"Clip {clip['number']} failed: {exc}")
+            return
+    notify('success', f"Rendered clip {clip['number']}.")
 
 
-def render_insert(world: str, episode: str, scene: Dict, shot: Dict, video: Dict, type_names: Dict[str, str]) -> None:
-    """An insert as a row: its card on the left, what it is and its length on the right. Nothing is rendered."""
-    st.markdown(shot_caption(scene, shot))
-    card_col, info_col = st.columns(2)
-    if shot.get('card_path'):
-        card_col.image(str(api.file_path(shot['card_path'])), width='stretch')
-    info_col.markdown(f":violet-badge[:material/movie: {type_names[shot['type']]} insert]")
-    info_col.caption("Made elsewhere, not generated: its card holds its place in the timeline and in Export "
-                     "timeline.")
-    prefix = f"video_{world}_{episode}_{shot['id']}_"
-    info_col.selectbox(
-        "Length", video['durations'], index=video['durations'].index(shot['duration']),
-        format_func=lambda seconds: f"{seconds} s", help="Its slot in the timeline",
-        key=f"{prefix}duration_{shot['duration']}", on_change=save_shot_setting,
-        args=(world, episode, shot['id'], 'duration', f"{prefix}duration_{shot['duration']}"),
-    )
-
-
-def render_grid(world: str, episode: str, script: Dict, video: Dict, model: Dict,
-                type_names: Dict[str, str]) -> List[Tuple[str, str]]:
-    """Every shot, scene by scene, as a frame | video row (an insert as its card). Returns the shots whose button
-    was clicked."""
-    clicked = []
-    for scene in script['scenes']:
-        if not any(shot['id'] for shot in scene['shots']):
-            continue
-        st.subheader(f"{scene['number']}. {scene['heading']}")
-        left, right = st.columns(2)
-        left.caption("Frame")
-        right.caption("Video")
-        for number, shot in enumerate(scene['shots']):
-            if not shot['id']:
-                continue
-            if number:
-                st.divider()
-            if shot['insert']:
-                render_insert(world, episode, scene, shot, video, type_names)
-                continue
-            following = scene['shots'][number + 1:number + 2]
-            has_next_frame = bool(following and following[0].get('final_path') and not following[0]['insert'])
-            if render_shot(world, episode, scene, shot, video, model, has_next_frame):
-                clicked.append((shot_label(scene, shot), shot['id']))
-    return clicked
-
-
-def render_sidebar(world: str, episode: str, script: Dict, video: Dict, type_names: Dict[str, str]) -> Dict:
-    """The model (saved on the episode as soon as it changes), its price, and Export timeline.
-    Returns the model's details."""
-    models = video['models']
-    key = f"video_model_{world}_{episode}"
+def render_sidebar(world: str, piece: str, view: Dict, options: Dict) -> None:
+    video = options['video']
     with st.sidebar:
-        name = st.selectbox(
-            "Model", list(models), index=list(models).index(script['video_model']),
-            format_func=lambda m: f"{models[m]['name']} · {models[m]['resolution']}", key=key,
-            on_change=lambda: api.patch(episode_url(world, episode), json={'video_model': st.session_state[key]}),
-        )
-        model = models[name]
-        st.caption(f"**{money(model['usd_per_second'])} per second** of clip (list price; the billed figure is "
-                   f"logged). {lengths(model).capitalize()} (a shorter shot renders at the shortest and is trimmed "
-                   "in the edit), no voices. The camera moves only as each "
-                   "shot's action says.")
-        files = timeline_files(script)
-        has_shots = bool(shots_in_order(script))
-        # No "regenerate all": re-rendering every clip at once is too expensive to offer. One at a time only.
+        st.caption(f"**{video['name']}** at {video['resolution']} · **{money(video['usd_per_second'])} per second** "
+                   f"(list price; the billed figure is logged) · {video['durations'][0]} to "
+                   f"{video['durations'][-1]} s per clip · at most {video['max_references']} reference images · "
+                   "no voices.")
+        files = clip_files(view)
+        texts = (("clips.csv", clips_csv(view)), ("assets.csv", assets_csv(view, options['elsewhere_kinds'])))
         st.download_button(
-            "Export timeline", data=build_zip(files, (("timeline.csv", timeline_csv(script, type_names)),))
-            if has_shots else b"", file_name=f"{world}_{episode}_timeline.zip",
-            mime="application/zip", icon=":material/download:", width='stretch', disabled=not has_shots,
-            help="A zip of every video and insert card, named in story order, with timeline.csv: each shot's "
-                 "start, length, type and file (empty where a video is still missing) and what it shows."
-            if has_shots else "No shots yet.",
+            "Export clips", data=build_zip(files, texts) if view['clips'] else b"",
+            file_name=f"{world}_{piece}_clips.zip", mime="application/zip", icon=":material/download:",
+            width='stretch', disabled=not view['clips'],
+            help="A zip of every clip's video, named in order, with clips.csv (each clip's start, length, file and "
+                 "text) and assets.csv (what the checks said to build elsewhere, and the missing assets).",
         )
-    return {'key': name, **model}
 
 
 def main() -> None:
     world, _ = render_world_switcher()
-    episode = pick_episode(world, st.sidebar)
-    if not episode:
+    piece = pick_piece(world, st.sidebar)
+    if not piece:
         return
-    script = draw_cards(world, episode, api.get(episode_url(world, episode)))
+    view = api.get(piece_url(world, piece))
     options = api.options()
-    video, type_names = options['video'], options['shot_types']
-    model = render_sidebar(world, episode, script, video, type_names)
-    all_shots = shots_in_order(script)
-    inserts = [shot for _, shot in all_shots if shot['insert']]
-    shots = [(scene, shot) for scene, shot in all_shots if not shot['insert']]
-
-    framed = [(shot_label(scene, shot), shot['id']) for scene, shot in shots if shot.get('final_path')]
-    by_key = {(shot_label(scene, shot), shot['id']): shot for scene, shot in shots}
-    with_video = {key for key, shot in by_key.items() if shot.get('video_path')}
-    missing = [key for key in framed if key not in with_video]
-    stale = [key for key, shot in by_key.items() if is_stale(shot)]
-    # Pending: no video yet, or one made from an older frame. Kept in story order.
-    pending = [key for key in framed if key in set(missing) | set(stale)]
-    too_long = [key for key in pending if not renders(model, by_key[key])]
-    pending = [key for key in pending if key not in too_long]
-
-    generate_all = False
+    if view['type'] != "video":
+        show_notice()
+        st.info("This is a still piece: its pictures are made on the Storyboard. Switch its type to Video on the "
+                "Script page to make clips.")
+        return
+    render_sidebar(world, piece, view, options)
+    clips = view['clips']
+    done = [clip for clip in clips if clip['video_path'] and not clip['video_stale']]
+    total = sum(clip['duration'] for clip in clips)
     with top_bar():
-        status_col, action_col = st.columns([3, 1.4], vertical_alignment='center')
-        status = [f"{len(framed) - len(pending) - len(too_long)} of {plural(len(framed), 'video')} up to date"]
-        if missing:
-            status.append(f"{len(missing)} not generated")
-        if stale:
-            status.append(f"{len(stale)} out of date")
-        if too_long:
-            status.append(f"{len(too_long)} of a length {model['name']} cannot render")
-        if len(framed) < len(shots):
-            status.append(f"{plural(len(shots) - len(framed), 'shot')} without a frame yet")
-        if inserts:
-            status.append(f"{plural(len(inserts), 'insert')}, not rendered")
-        status_col.caption(" · ".join(status) if all_shots else "No shots yet.")
-        total = money(sum(clip_price(model, by_key[key]) for key in pending))
-        generate_all = action_col.button(
-            f"Generate {plural(len(pending), 'video')} · {total}" if pending else "Nothing pending",
-            type="primary", width='stretch', disabled=not pending, icon=":material/auto_awesome:",
-            help="Every shot with a frame but no video, plus every video that is out of date.",
-        )
+        status = [f"{len(done)} of {plural(len(clips), 'clip')} up to date", f"{total} s in all",
+                  f"{money(sum(clip['price'] for clip in clips))} to render them all once"]
+        st.caption(" · ".join(status))
     show_notice()
-    if not all_shots:
-        st.info("This episode has no shots yet. Write them on the Script page.")
+    render_activity(world, piece)
+    if not any(clip['shot_count'] for clip in clips):
+        st.info("This piece has no shots yet. Write them on the Script page; each section (`# Title`) is a clip.")
         return
-    if not framed and not inserts:
-        st.info("No shot has a final frame yet. Generate them on the Storyboard, then animate them here.")
-        if st.button("Go to the Storyboard"):
-            st.switch_page("pages/storyboard.py")
-        return
+    if view['needs_ids']:
+        st.info("Some shots were added outside the app and are not in any clip yet. Reprocess the file on the "
+                "Script page.")
 
-    clicked = render_grid(world, episode, script, video, model, type_names)
-    to_generate = pending if generate_all else clicked
-    if to_generate:
-        generate_shots(world, episode, to_generate, "video", {'model': model['key']}, action="video")
+    shots = {shot['id']: (scene, shot) for scene in view['scenes'] for shot in scene['shots'] if shot['id']}
+    busy: Dict[str, Dict[str, Dict]] = {}
+    for render in active_renders(world, piece):
+        _, kind, unit = render_key(render)
+        busy.setdefault(unit, {})[kind] = render
+    for clip in clips:
+        render_clip(world, piece, clip, shots, options, busy.get(clip['id'], {}))
 
 
 main()

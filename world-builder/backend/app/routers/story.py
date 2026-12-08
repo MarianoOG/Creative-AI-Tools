@@ -1,11 +1,10 @@
-"""Episodes of a world: their Fountain scripts, saving and syncing them, and rendering their shots."""
+"""Pieces of a world: their Fountain scripts, saving them, checking clips and scenes, and rendering frames and clips."""
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException
-from PIL import Image
 from pydantic import BaseModel
 
 from app.assets import library, story, video
@@ -13,17 +12,19 @@ from app.assets.generation import (
     ASPECT_RATIOS, FINAL_PROVIDERS, FINAL_QUALITY, FINAL_RESOLUTION, generate_image,
 )
 from app.assets.prompt_manager import ASSET_DIRS
-from app.assets.story import SHOT_TYPES
 from app.assets.worlds import read_style, read_world
 from app.routers.common import call, check_world, provider_errors, rendering
+from app.settings import resolve
 
-router = APIRouter(prefix="/worlds/{world}/episodes", tags=["story"])
+router = APIRouter(prefix="/worlds/{world}/pieces", tags=["story"])
 
 
-class NewEpisode(BaseModel):
+class NewPiece(BaseModel):
     title: str
     synopsis: str = ""
     aspect_ratio: str = "landscape"
+    #: ``video`` or ``still`` (a key of ``story.PIECE_TYPES``).
+    type: str = "video"
 
 
 class ScriptText(BaseModel):
@@ -34,20 +35,22 @@ class ScriptText(BaseModel):
 class Settings(BaseModel):
     aspect_ratio: Optional[str] = None
     final_provider: Optional[str] = None
-    video_model: Optional[str] = None
+    type: Optional[str] = None
 
 
 class ShotEdit(BaseModel):
-    duration: Optional[int] = None
-    end_on_next: Optional[bool] = None
     characters: Optional[List[str]] = None
     objects: Optional[List[str]] = None
-    #: ``animation``, ``graphics`` or ``footage`` (a key of ``story.SHOT_TYPES``).
-    type: Optional[str] = None
+    #: Whether the shot's frame is sent as a key frame with its clip.
+    keyframe: Optional[bool] = None
 
 
 class SceneEdit(BaseModel):
     locations: List[str]
+
+
+class ClipEdit(BaseModel):
+    duration: int
 
 
 class Version(BaseModel):
@@ -55,122 +58,146 @@ class Version(BaseModel):
 
 
 class FinalFrame(BaseModel):
-    #: The final frame's model (a key of ``generation.MODELS``); the episode's last one when left out.
+    #: The frame's model (a key of ``generation.MODELS``); the piece's last one when left out.
     provider: Optional[str] = None
 
 
-class ShotVideo(BaseModel):
-    #: The video's model (a key of ``video.VIDEO_MODELS``); the episode's last one when left out.
-    model: Optional[str] = None
-
-
 @router.get("")
-def get_episodes(world: str) -> Dict:
-    """Every episode of the world with its title and size."""
+def get_pieces(world: str) -> Dict:
+    """Every piece of the world with its title, type and size."""
     check_world(world)
-    return {"episodes": call(story.list_summaries, world)}
+    return {"pieces": call(story.list_summaries, world)}
 
 
 @router.post("", status_code=201)
-def post_episode(world: str, body: NewEpisode) -> Dict:
-    """A new episode: a title, a synopsis and an aspect ratio, and a sample scene to write over."""
+def post_piece(world: str, body: NewPiece) -> Dict:
+    """A new piece: a title, a synopsis, an aspect ratio and a type, and a sample scene to write over."""
     check_world(world)
     if not body.title.strip():
-        raise HTTPException(422, "Give the episode a title.")
+        raise HTTPException(422, "Give the piece a title.")
     if body.aspect_ratio not in ASPECT_RATIOS:
         raise HTTPException(422, f"aspect_ratio must be one of {list(ASPECT_RATIOS)}")
-    return {"name": call(story.create_episode, world, body.title, body.synopsis, body.aspect_ratio)}
+    return {"name": call(story.create_piece, world, body.title, body.synopsis, body.aspect_ratio, body.type)}
 
 
-@router.delete("/{episode}", status_code=204)
-def remove_episode(world: str, episode: str) -> None:
-    """Hides the episode with every file in it."""
+@router.delete("/{piece}", status_code=204)
+def remove_piece(world: str, piece: str) -> None:
+    """Hides the piece with every file in it."""
     check_world(world)
-    call(story.delete_episode, world, episode)
+    call(story.delete_piece, world, piece)
 
 
-@router.get("/{episode}")
-def get_episode(world: str, episode: str) -> Dict:
-    """The episode: its text (without the app's notes), scenes and shots with their tags and files, lint and problems."""
+@router.get("/{piece}")
+def get_piece(world: str, piece: str) -> Dict:
+    """The piece: its text (without the app's notes), scenes, shots and clips with their tags, files and checks."""
     check_world(world)
-    return call(story.read_episode, world, episode)
+    return call(story.read_piece, world, piece)
 
 
-@router.post("/{episode}/preview")
-def preview(world: str, episode: str, body: ScriptText) -> Dict:
+@router.post("/{piece}/preview")
+def preview(world: str, piece: str, body: ScriptText) -> Dict:
     """What saving ``text`` would change, its lint and its screenplay preview. Nothing is written; no AI."""
     check_world(world)
-    return call(story.preview, world, episode, body.text)
+    return call(story.preview, world, piece, body.text)
 
 
-@router.put("/{episode}/text")
-def put_text(world: str, episode: str, body: ScriptText) -> Dict:
-    """Save the edited script. Ids carry over to the scenes and shots they match; new and changed ones are tagged and
-    checked by the text model. The previous file is kept as a version."""
+@router.put("/{piece}/text")
+def put_text(world: str, piece: str, body: ScriptText) -> Dict:
+    """Save the edited script. Ids carry over to the sections, scenes and shots they match. The previous file is
+    kept as a version. No model is called."""
     check_world(world)
-    return call(story.save_text, world, episode, body.text)
+    return call(story.save_text, world, piece, body.text)
 
 
-@router.get("/{episode}/reprocess")
-def reprocess_preview(world: str, episode: str) -> Dict:
+@router.get("/{piece}/reprocess")
+def reprocess_preview(world: str, piece: str) -> Dict:
     """What Reprocess would fill in."""
     check_world(world)
-    return call(story.reprocess_preview, world, episode)
+    return call(story.reprocess_preview, world, piece)
 
 
-@router.post("/{episode}/reprocess")
-def reprocess(world: str, episode: str) -> Dict:
-    """Read the file as it is on disk and fill in missing ids, tags and checklists."""
+@router.post("/{piece}/reprocess")
+def reprocess(world: str, piece: str) -> Dict:
+    """Read the file as it is on disk and give what has no id one."""
     check_world(world)
-    return call(story.reprocess, world, episode)
+    return call(story.reprocess, world, piece)
 
 
-@router.patch("/{episode}")
-def patch_settings(world: str, episode: str, body: Settings) -> Dict:
+@router.patch("/{piece}")
+def patch_settings(world: str, piece: str, body: Settings) -> Dict:
     check_world(world)
-    return call(story.set_settings, world, episode, body.aspect_ratio, body.final_provider, body.video_model)
+    return call(story.set_settings, world, piece, body.aspect_ratio, body.final_provider, body.type)
 
 
-@router.patch("/{episode}/shots/{shot}")
-def patch_shot(world: str, episode: str, shot: str, body: ShotEdit) -> Dict:
-    """A shot's length, tags (set by hand from then on), type or "end on the next shot's frame"."""
+@router.patch("/{piece}/shots/{shot}")
+def patch_shot(world: str, piece: str, shot: str, body: ShotEdit) -> Dict:
+    """A shot's tags (set by hand from then on) or whether its frame is a key frame of its clip."""
     check_world(world)
-    return call(story.set_shot, world, episode, shot, duration=body.duration, end_on_next=body.end_on_next,
-                characters=body.characters, objects=body.objects, shot_type=body.type)
+    return call(story.set_shot, world, piece, shot, characters=body.characters, objects=body.objects,
+                keyframe=body.keyframe)
 
 
-@router.post("/{episode}/cards")
-def post_cards(world: str, episode: str) -> Dict:
-    """Draw the card of every insert (motion graphics or footage shot) that has none or an out-of-date one. Local
-    and free: a black image at the episode's frame size, with the shot's number, type, length and text."""
-    check_world(world)
-    return call(story.render_cards, world, episode)
-
-
-@router.patch("/{episode}/scenes/{scene}")
-def patch_scene(world: str, episode: str, scene: str, body: SceneEdit) -> Dict:
+@router.patch("/{piece}/scenes/{scene}")
+def patch_scene(world: str, piece: str, scene: str, body: SceneEdit) -> Dict:
     """A scene's locations, set by hand from then on."""
     check_world(world)
-    return call(story.set_scene, world, episode, scene, body.locations)
+    return call(story.set_scene, world, piece, scene, body.locations)
 
 
-@router.get("/{episode}/versions")
-def get_versions(world: str, episode: str) -> Dict:
+@router.patch("/{piece}/clips/{clip}")
+def patch_clip(world: str, piece: str, clip: str, body: ClipEdit) -> Dict:
+    """A clip's length, in seconds."""
     check_world(world)
-    return {"versions": call(story.list_versions, world, episode)}
+    return call(story.set_clip, world, piece, clip, body.duration)
 
 
-@router.get("/{episode}/versions/{version}")
-def get_version(world: str, episode: str, version: str) -> Dict:
+def _exists(world: str, piece: str, find: Callable, unit: str) -> None:
+    """Answer 404 when the piece has no such clip or scene."""
+    try:
+        find(story.read_piece(world, piece), unit)
+    except (ValueError, FileNotFoundError) as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.post("/{piece}/clips/{clip}/check")
+def check_clip(world: str, piece: str, clip: str) -> Dict:
+    """Check a clip before rendering it: Jev tags its shots and asks its readiness questions, Gemini lists the
+    assets the world is missing and what to build elsewhere. A clip renders only after a check of its current text."""
     check_world(world)
-    return {"text": call(story.read_version, world, episode, version)}
+    _exists(world, piece, story.find_clip, clip)
+    with rendering([(world, piece, clip, "check")], "This clip's check", world=world, piece=piece, kind="check",
+                   unit=clip), provider_errors("check"):
+        return call(story.check, world, piece, "clip", clip)
 
 
-@router.post("/{episode}/versions/restore")
-def restore_version(world: str, episode: str, body: Version) -> Dict:
+@router.post("/{piece}/scenes/{scene}/check")
+def check_scene(world: str, piece: str, scene: str) -> Dict:
+    """Check a scene before drawing its frames: Jev tags it and asks what each shot's picture needs, Gemini lists
+    the assets the world is missing and what to build elsewhere."""
+    check_world(world)
+    _exists(world, piece, story.find_scene, scene)
+    with rendering([(world, piece, scene, "check")], "This scene's check", world=world, piece=piece, kind="check",
+                   unit=scene), provider_errors("check"):
+        return call(story.check, world, piece, "scene", scene)
+
+
+@router.get("/{piece}/versions")
+def get_versions(world: str, piece: str) -> Dict:
+    check_world(world)
+    return {"versions": call(story.list_versions, world, piece)}
+
+
+@router.get("/{piece}/versions/{version}")
+def get_version(world: str, piece: str, version: str) -> Dict:
+    check_world(world)
+    return {"text": call(story.read_version, world, piece, version)}
+
+
+@router.post("/{piece}/versions/restore")
+def restore_version(world: str, piece: str, body: Version) -> Dict:
     """Make a kept version the script again (the current one is kept as a version first)."""
     check_world(world)
-    return call(story.restore_version, world, episode, body.version)
+    return call(story.restore_version, world, piece, body.version)
 
 
 def _cast_line(assets: Dict[str, Dict], reference: str, asset_type: str, has_image: bool) -> str:
@@ -202,17 +229,8 @@ def _cast(world: str, scene: Dict, shot: Dict) -> List[str]:
     return cast
 
 
-def _is_panorama(path) -> bool:
-    """Whether a location image is a wide panorama (wider than 2:1) rather than an older single view."""
-    try:
-        with Image.open(path) as image:
-            return image.width > 2 * image.height
-    except OSError:
-        return False
-
-
 def _final_references(world: str, scene: Dict, shot: Dict) -> tuple[List, List[str]]:
-    """A final frame's references: the design of each asset tagged on the shot, with one label per image."""
+    """A frame's references: the design of each asset tagged on the shot, with one label per image."""
     paths, labels = [], []
     tagged = story.references(scene, shot)
     for asset_type, folder in ASSET_DIRS.items():
@@ -220,108 +238,87 @@ def _final_references(world: str, scene: Dict, shot: Dict) -> tuple[List, List[s
         for reference in tagged[folder]:
             if reference in designs and designs[reference] not in paths:
                 paths.append(designs[reference])
-                kind = f"{asset_type} design"
-                if asset_type == "location" and _is_panorama(designs[reference]):
-                    kind = "location panorama: the whole place, frame the shot on the part that fits"
-                labels.append(f"{reference.replace(':', ' ').replace('_', ' ')} ({kind})")
+                labels.append(story._reference_label(asset_type, reference, designs[reference]))
     return paths, labels
 
 
-def _shot(world: str, episode: str, shot: str) -> tuple[Dict, Dict, Dict, Optional[Dict]]:
-    view = call(story.read_episode, world, episode)
-    try:
-        scene_data, shot_data, following = story.find_shot(view, shot)
-    except ValueError as exc:
-        raise HTTPException(404, str(exc)) from exc
-    return view, scene_data, shot_data, following
-
-
-def _not_insert(shot_data: Dict) -> None:
-    """Refuse to render an insert: it is made elsewhere, and its card stands in for it."""
-    if shot_data["insert"]:
-        raise HTTPException(422, f"This shot is an insert ({SHOT_TYPES[shot_data['type']].lower()}): nothing is "
-                            "generated for it. Make it an animation shot to generate it.")
-
-
-@router.post("/{episode}/shots/{shot}/generate")
-def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame] = None) -> Dict:
-    """Render a shot's final frame, replacing the one it had (whose file stays on disk).
-
-    It uses one of the Runware image models (the GPT ones at medium quality) at 1K, in the episode's
-    aspect ratio and the world's style. It is sent the design of every character and object tagged on the
-    shot and every location tagged on its scene, their names (and descriptions only for those with no image), and the scene's heading and summary and
-    the shot's ``Frame:`` text (not its ``Animation:`` text or its dialogue), and told to draw the shot's first
-    moment, as its video starts from this frame.
-    """
-    body = body or FinalFrame()
-    check_world(world)
-    view, scene_data, shot_data, _ = _shot(world, episode, shot)
-    _not_insert(shot_data)
-    if not (scene_data["heading"] + scene_data["summary"] + shot_data["action"]).strip():
-        raise HTTPException(422, "Describe the shot (or the scene) before generating it.")
-    description = story.frame_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
+def _style(world: str) -> str:
     style = read_style(world)
     if not style:
         raise HTTPException(422, "This world has no style yet - write one in World settings (the gear beside the world picker).")
+    return style
+
+
+@router.post("/{piece}/shots/{shot}/generate")
+def generate_shot(world: str, piece: str, shot: str, body: Optional[FinalFrame] = None) -> Dict:
+    """Render a shot's frame, replacing the one it had (whose file stays on disk).
+
+    It uses one of the Runware image models (the GPT ones at medium quality) at 1K, in the piece's aspect ratio
+    and the world's style. It is sent the design of every character and object tagged on the shot and every
+    location tagged on its scene, their names (and descriptions only for those with no image), the scene's
+    heading and the shot's action (not its dialogue). In a still piece the frame is the picture; in a video
+    piece it is a key frame its clip can be sent.
+    """
+    body = body or FinalFrame()
+    check_world(world)
+    view = call(story.read_piece, world, piece)
+    try:
+        scene_data, shot_data = story.find_shot(view, shot)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    if not (scene_data["heading"] + shot_data["action"]).strip():
+        raise HTTPException(422, "Describe the shot before generating it.")
+    description = story.frame_description(scene_data, shot_data, _cast(world, scene_data, shot_data), view["type"])
+    style = _style(world)
     provider = body.provider or view["final_provider"]
     if provider not in FINAL_PROVIDERS:
-        raise HTTPException(422, f"a final frame's provider must be one of {list(FINAL_PROVIDERS)}")
+        raise HTTPException(422, f"a frame's provider must be one of {list(FINAL_PROVIDERS)}")
     references, labels = _final_references(world, scene_data, shot_data)
     if labels:
         description += "\n\nReference images, in order:\n" + "\n".join(
             f"{number}. {label}" for number, label in enumerate(labels, start=1)
         )
-
-    with rendering([(world, episode, shot, "final")], "This shot's frame"), provider_errors(provider):
+    label = f"Shot {scene_data['number']}.{shot_data['number']}'s frame"
+    with rendering([(world, piece, shot, "final")], label, world=world, piece=piece, kind="frame", unit=shot), \
+            provider_errors(provider):
         path = generate_image(
-            world,
-            "final",
-            f"{shot}-final",
-            description,
-            style,
-            story.shots_dir(world, episode),
-            provider=provider,
-            references=references,
-            clause="final",
-            aspect_ratio=view["aspect_ratio"],
-            quality=FINAL_QUALITY,
-            resolution=FINAL_RESOLUTION,
+            world, "final", f"{shot}-final", description, style, story.shots_dir(world, piece),
+            provider=provider, references=references, clause="final", aspect_ratio=view["aspect_ratio"],
+            quality=FINAL_QUALITY, resolution=FINAL_RESOLUTION,
         )
-    return story.set_shot_file(world, episode, shot, "final", path, provider)
+    return story.set_shot_final(world, piece, shot, path, provider)
 
 
-@router.post("/{episode}/shots/{shot}/video")
-def generate_shot_video(world: str, episode: str, shot: str, body: Optional[ShotVideo] = None) -> Dict:
-    """Render a shot's video from its final frame, replacing the one it had (whose file stays on disk).
+@router.post("/{piece}/clips/{clip}/video")
+def generate_clip(world: str, piece: str, clip: str) -> Dict:
+    """Render a clip, replacing the video it had (whose file stays on disk).
 
-    It uses one of Runware's video models (MAGI-2 at 1080p, MiniMax H3 Fast at 768p or Gemini Omni Flash 1.2 at 720p) for the shot's clip length, starting from the shot's final frame and
-    prompted with the shot's text (the scene's heading and summary, the shot's action and its tagged cast) and the
-    world's style. The camera moves only as the action says. No dialogue or voices.
+    MAGI-2 at 1080p (in the piece's aspect ratio) renders the clip's length from its reference images (every
+    asset tagged on its shots and scenes, and its key frames, at most 10) and its text (scene headings and
+    summaries, each shot's action; not dialogue), with the world's style. It cuts between the shots as the text
+    goes. No dialogue or voices. Refused until the clip has a check of its current text.
     """
     check_world(world)
-    view, scene_data, shot_data, following = _shot(world, episode, shot)
-    _not_insert(shot_data)
-    model = (body.model if body else None) or view["video_model"]
-    if model not in video.VIDEO_MODELS:
-        raise HTTPException(422, f"the video model must be one of {list(video.VIDEO_MODELS)}")
-    seconds = video.render_seconds(shot_data["duration"], model)
-    if seconds is None:
-        raise HTTPException(422, f"{video.VIDEO_MODELS[model]['name']} renders clips of at most "
-                            f"{max(video.VIDEO_MODELS[model]['durations'])} seconds - shorten the shot or pick another model.")
-    if not shot_data["final_path"]:
-        raise HTTPException(422, "This shot has no final frame yet - generate it on the Storyboard first.")
-    description = story.shot_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
-    style = read_style(world)
-    if not style:
-        raise HTTPException(422, "This world has no style yet - write one in World settings (the gear beside the world picker).")
-    directory = story.episode_dir(world, episode)
-    end_frame = None
-    if shot_data["end_on_next"] and following and following["final_path"]:
-        end_frame = directory / following["final"]
-    with rendering([(world, episode, shot, "video")], "This shot's video"), provider_errors("runware"):
+    try:
+        clip_data = call(story.clip_for_render, world, piece, clip)
+    except HTTPException as exc:
+        raise HTTPException(404, exc.detail) from exc
+    if not clip_data["shot_count"]:
+        raise HTTPException(422, "This clip has no shots yet.")
+    if clip_data["check"] is None:
+        raise HTTPException(409, "Check this clip first: its text changed since its last check, or it has none.")
+    if len(clip_data["references"]) > video.MAX_REFERENCES:
+        raise HTTPException(422, f"MAGI-2 takes at most {video.MAX_REFERENCES} reference images; this clip has "
+                            f"{len(clip_data['references'])}. Untick key frames or remove tags.")
+    style = _style(world)
+    view = call(story.read_piece, world, piece)
+    paths = [resolve(ref["path"]) for ref in clip_data["references"]]
+    labels = [ref["label"] for ref in clip_data["references"]]
+    label = f"Clip {clip_data['number']} ({clip_data['title']}, {clip_data['duration']} s)"
+    with rendering([(world, piece, clip, "video")], label, world=world, piece=piece, kind="video", unit=clip), \
+            provider_errors("runware"):
         path = video.generate_video(
-            world, f"{shot}-video", description, style, directory / shot_data["final"], story.shots_dir(world, episode),
-            duration=seconds, end_frame=end_frame, model=model,
-            ratio=ASPECT_RATIOS[view["aspect_ratio"]],
+            world, f"{clip}-clip", clip_data["prompt_text"], labels, paths, style, story.clips_dir(world, piece),
+            duration=clip_data["duration"], ratio=ASPECT_RATIOS[view["aspect_ratio"]],
         )
-    return story.set_shot_file(world, episode, shot, "video", path, video_model=model)
+    return story.set_clip_video(world, piece, clip, path, clip_data["_video_hash"])

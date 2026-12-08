@@ -6,27 +6,30 @@ module understands the parts a storyboard needs:
 - the **title page** (``Title:``, ``Synopsis:`` and any other ``Key: value`` lines at the top),
 - **scene headings** (``INT. KITCHEN - DAY``, or any line forced with a leading ``.``),
 - **synopses** (``= ...``), read as the scene's summary,
+- **sections** (``# Opening``, ``## ...``), which group what follows (a video piece reads the deepest
+  level used as its clips),
 - **action**: each action paragraph (lines with no blank line between them) is one **shot**,
 - **dialogue** (a name in capitals, an optional ``(parenthetical)``, then the lines),
   which belongs to the shot before it,
-- transitions, sections, page breaks, centered text, user notes ``[[...]]`` and
+- transitions, page breaks, centered text, user notes ``[[...]]`` and
   the boneyard ``/* ... */``, which are kept in the text and ignored for shots.
 
-The app keeps what it needs about each scene and shot in a note of its own,
-``[[wb: id=a3f9c2; dur=8; chars=fox, mara:older; objs=lantern]]``, at the end
-of the scene heading or of the shot's last action line. These notes are hidden
+Nothing beyond plain Fountain is asked of the writer. The app keeps what it needs
+about each section, scene and shot in a note of its own,
+``[[wb: id=a3f9c2; chars=fox, mara:older; objs=lantern]]``, at the end of the
+section line, the scene heading or the shot's last action line. These notes are hidden
 in the app's editor (:func:`strip_notes`) and written back on save
-(:func:`annotate`). A note's keys: ``id`` (scenes and shots), ``loc``
+(:func:`annotate`). A note's keys: ``id`` (sections, scenes and shots), ``loc``
 (a scene's locations), ``chars`` and ``objs`` (a shot's characters and
-objects), ``dur`` (a shot's clip length in seconds) and ``type`` (a shot's type:
-``animation``, ``graphics`` or ``footage``; missing until it is classified). A tag key that is
-present but empty means "tagged, nothing in it"; a missing one means "not tagged yet".
+objects). A tag key that is present but empty means "tagged, nothing in it"; a
+missing one means "not tagged yet". Keys older versions wrote (``dur``, ``type``)
+are read and dropped on the next write.
 """
 
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 #: The app's own notes. Always on one line.
 _WB_NOTE = re.compile(r"[ \t]*\[\[wb:([^\]\n]*)\]\]")
@@ -41,8 +44,6 @@ _TITLE_KEY = re.compile(r"^([A-Za-z][A-Za-z ]*):(.*)$")
 _HEADING_LIKE = re.compile(
     r"^[A-Z0-9 .'/&,]+ - .*(DAY|NIGHT|MORNING|EVENING|AFTERNOON|DAWN|DUSK|LATER|CONTINUOUS|SAME)$"
 )
-#: A shot's two parts, each at the start of a line: what its first frame shows, then what moves.
-_PART = re.compile(r"^(frame|animation)\s*:\s*", re.I)
 #: Note keys holding lists.
 LIST_KEYS = ("loc", "chars", "objs")
 
@@ -64,7 +65,7 @@ def parse_note(body: str) -> Dict[str, Any]:
 def format_note(note: Dict[str, Any]) -> str:
     """The inverse of :func:`parse_note`, in a fixed key order. Empty if there is nothing to say."""
     parts = []
-    for key in ("id", "dur", "type", *LIST_KEYS):
+    for key in ("id", *LIST_KEYS):
         if key not in note or note[key] is None:
             continue
         value = note[key]
@@ -137,6 +138,7 @@ def parse(text: str) -> Dict[str, Any]:
     """Read a Fountain script.
 
     Returns ``title``, ``synopsis``, ``title_page`` (every key, lowercased),
+    ``sections`` (each with ``title``, ``level``, ``line`` and ``note``),
     ``scenes`` (each with ``heading``, ``summary``, ``line``, ``note`` and
     ``shots``, each shot with ``action``, ``dialogue``, ``start``, ``end`` and ``note``),
     ``elements`` (what the preview shows) and ``lint`` (problems, by line).
@@ -167,6 +169,7 @@ def parse(text: str) -> Dict[str, Any]:
             if key != "title":
                 elements.append({"type": "title_field", "text": f"{key.capitalize()}: {value}"})
     scenes: List[Dict[str, Any]] = []
+    sections: List[Dict[str, Any]] = []
 
     def blank(position: int) -> bool:
         return position < 0 or position >= len(lines) or not lines[position].strip()
@@ -182,6 +185,8 @@ def parse(text: str) -> Dict[str, Any]:
             index += 1
             continue
         if line.startswith("#"):
+            level = len(line) - len(line.lstrip("#"))
+            sections.append({"title": line.lstrip("#").strip(), "level": level, "line": index, "note": {}})
             elements.append({"type": "section", "text": line.lstrip("#").strip()})
             index += 1
             continue
@@ -237,25 +242,28 @@ def parse(text: str) -> Dict[str, Any]:
             continue
         scene["shots"].append({"action": action, "dialogue": [], "start": start, "end": index - 1, "note": {}})
 
-    _attach_notes(scenes, found)
+    _attach_notes(scenes, sections, found)
     lint += _lint(lines, scenes, page_end=_title_page(lines)[1])
     lint.sort(key=lambda item: item["line"])
     return {
         "title": page.get("title", ""),
         "synopsis": page.get("synopsis", ""),
         "title_page": page,
+        "sections": sections,
         "scenes": scenes,
         "elements": elements,
         "lint": lint,
     }
 
 
-def _attach_notes(scenes: List[Dict], found: List[Tuple[int, Dict]]) -> None:
-    """Give each note to the heading or shot on its line; a note on a line of its own goes to the one before it."""
-    targets: List[Tuple[int, int, Dict]] = []  # (first line, last line, scene or shot)
+def _attach_notes(scenes: List[Dict], sections: List[Dict], found: List[Tuple[int, Dict]]) -> None:
+    """Give each note to the section, heading or shot on its line; a note on a line of its own goes to the one
+    before it."""
+    targets: List[Tuple[int, int, Dict]] = [(section["line"], section["line"], section) for section in sections]
     for scene in scenes:
         targets.append((scene["line"], scene["line"], scene))
         targets += [(shot["start"], shot["end"], shot) for shot in scene["shots"]]
+    targets.sort(key=lambda target: target[0])
     for line, note in found:
         owner = next((target for first, last, target in targets if first <= line <= last), None)
         if owner is None:
@@ -266,8 +274,7 @@ def _attach_notes(scenes: List[Dict], found: List[Tuple[int, Dict]]) -> None:
 
 
 def _lint(lines: List[str], scenes: List[Dict], page_end: int) -> List[Dict[str, Any]]:
-    """Common Fountain mistakes, by line. None of them stops a save. The ones about a shot's ``Frame:`` and
-    ``Animation:`` lines are marked ``part``: they do not apply to an insert, which is not generated."""
+    """Common Fountain mistakes, by line. None of them stops a save."""
     found = []
 
     def blank(position: int) -> bool:
@@ -288,15 +295,6 @@ def _lint(lines: List[str], scenes: List[Dict], page_end: int) -> List[Dict[str,
             found.append({"line": number, "message": "A name on its own, with a blank line under it, is read as "
                           "action. Put what they say on the next line, with no blank line in between."})
     for scene in scenes:
-        for shot in scene["shots"]:
-            parts = split_action(shot["action"])
-            if not parts["marked"]:
-                found.append({"line": shot["start"], "part": True, "message": "Split this shot into a line starting "
-                              "Frame: (what its first frame shows) and one starting Animation: (what moves after it)."})
-            elif not parts["frame"] or not parts["animation"]:
-                missing = "Frame:" if not parts["frame"] else "Animation:"
-                found.append({"line": shot["start"], "part": True, "message": f"This shot has no {missing} line. "
-                              "Frame: and Animation: go in the same paragraph, with no blank line between them."})
         if not scene["shots"]:
             found.append({"line": scene["line"], "message": "This scene has no action yet, so it has no shots."})
     return found
@@ -304,15 +302,19 @@ def _lint(lines: List[str], scenes: List[Dict], page_end: int) -> List[Dict[str,
 
 # --- writing the notes back --------------------------------------------------
 
-def annotate(text: str, scene_notes: List[Dict], shot_notes: List[List[Dict]]) -> str:
-    """``text`` (any notes of the app's are dropped first) with one note per scene heading and per shot.
+def annotate(text: str, scene_notes: List[Dict], shot_notes: List[List[Dict]],
+             section_notes: Optional[List[Dict]] = None) -> str:
+    """``text`` (any notes of the app's are dropped first) with one note per section, scene heading and shot.
 
-    ``scene_notes[i]`` goes on scene ``i``'s heading; ``shot_notes[i][j]`` at the end
-    of shot ``j`` of scene ``i``. Both follow :func:`parse`'s order.
+    ``section_notes[i]`` goes on section ``i``'s line (none when left out); ``scene_notes[i]`` on scene ``i``'s
+    heading; ``shot_notes[i][j]`` at the end of shot ``j`` of scene ``i``. All follow :func:`parse`'s order.
     """
     clean = strip_notes(text)
     lines = clean.split("\n")
     parsed = parse(clean)
+    for section, note in zip(parsed["sections"], section_notes or []):
+        if format_note(note):
+            lines[section["line"]] = lines[section["line"]].rstrip() + " " + format_note(note)
     for scene, scene_note, notes in zip(parsed["scenes"], scene_notes, shot_notes):
         if format_note(scene_note):
             lines[scene["line"]] = lines[scene["line"]].rstrip() + " " + format_note(scene_note)
@@ -320,24 +322,6 @@ def annotate(text: str, scene_notes: List[Dict], shot_notes: List[List[Dict]]) -
             if format_note(note):
                 lines[shot["end"]] = lines[shot["end"]].rstrip() + " " + format_note(note)
     return "\n".join(lines)
-
-
-def split_action(action: str) -> Dict[str, Any]:
-    """A shot's action as its ``frame`` (the line starting ``Frame:``, and any lines under it: what the shot's
-    first frame shows) and its ``animation`` (from ``Animation:`` on: what moves after that). ``marked`` says
-    whether the shot uses them; a shot that does not is all frame and all animation at once."""
-    parts: Dict[str, List[str]] = {"frame": [], "animation": []}
-    current = None
-    for line in action.split("\n"):
-        match = _PART.match(line.strip())
-        if match:
-            current = match.group(1).lower()
-            line = line.strip()[match.end():]
-        parts[current or "frame"].append(line.strip())
-    if current is None:
-        return {"frame": action, "animation": action, "marked": False}
-    return {"frame": "\n".join(parts["frame"]).strip(), "animation": "\n".join(parts["animation"]).strip(),
-            "marked": True}
 
 
 def shot_text(shot: Dict) -> str:

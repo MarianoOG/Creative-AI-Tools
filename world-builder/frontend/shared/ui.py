@@ -68,8 +68,8 @@ def open_asset(asset_type: str, name: str) -> None:
     st.switch_page("pages/asset.py")
 
 
-def open_script(episode: str) -> None:
-    st.session_state.current_episode = episode
+def open_script(piece: str) -> None:
+    st.session_state.current_piece = piece
     st.switch_page("pages/script.py")
 
 
@@ -77,4 +77,4 @@ def usage_line(used: Dict, unit: str) -> str:
     """``Tagged on 3 shots in The Lost Lantern and Pilot.``, or empty when it is not used anywhere."""
     if not used or not used.get('count'):
         return ""
-    return f"Tagged on {plural(used['count'], unit)} in {' and '.join(used['episodes'])}; the tags are removed too."
+    return f"Tagged on {plural(used['count'], unit)} in {' and '.join(used['pieces'])}; the tags are removed too."

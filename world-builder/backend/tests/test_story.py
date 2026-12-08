@@ -1,12 +1,12 @@
-"""Episodes on disk: saving text, tags, versions, stale frames and converting episodes from before Fountain."""
+"""Pieces on disk: saving text, clips from sections, checks, versions, and converting older episodes."""
 
 import json
 import uuid
 
 import pytest
 
-from app.assets import library, story, tagging
-from app.assets.worlds import create_world
+from app.assets import gemini, library, story, tagging
+from app.assets.worlds import create_world, world_dir
 
 
 @pytest.fixture
@@ -20,23 +20,34 @@ def world():
 
 @pytest.fixture
 def calls(monkeypatch):
-    """A fake text model: tags every shot with mara and every scene with kitchen, and says nothing is missing."""
+    """Fake models: Jev tags every shot with mara and every scene with kitchen, says the camera is missing (and the
+    angle, for a still shot); Gemini lists one missing object and the voice-over."""
     seen = []
 
-    def fake(world_data, scenes):
-        seen.append(scenes)
+    def jev(world_data, scenes, text, mode):
+        seen.append(("jev", scenes, text, mode))
         return {
             "scenes": {scene["key"]: ["kitchen"] for scene in scenes if scene["tag"]},
-            "shots": {shot["key"]: {"chars": ["mara"], "objs": [], "missing": ["Camera angle"]}
+            "shots": {shot["key"]: {**({"chars": ["mara"], "objs": []} if shot["tag"] else {}),
+                                    **({"missing": ["Camera angle"]} if mode == "still" else {})}
                       for scene in scenes for shot in scene["shots"]},
+            "missing": ["Camera"] if mode == "video" else [],
         }
-    monkeypatch.setattr(tagging, "tag", fake)
+
+    def llm(world_data, text, target):
+        seen.append(("gemini", text, target))
+        return {"missing_assets": [{"type": "object", "name": "table", "description": "A table."}],
+                "build_elsewhere": [{"kind": "voice_over", "what": "Hello?"}]}
+    monkeypatch.setattr(tagging, "check", jev)
+    monkeypatch.setattr(gemini, "asset_list", llm)
     return seen
 
 
 TEXT = """Title: Pilot
 
 INT. KITCHEN - DAY
+
+= Mara finds the lantern.
 
 Mara walks in.
 
@@ -46,113 +57,230 @@ Hello?
 She sees the lantern.
 """
 
+CLIPS = """Title: Pilot
 
-def test_new_episode_starts_from_the_template(world):
-    episode = story.create_episode(world, "Pilot", "A start.", "portrait")
-    view = story.read_episode(world, episode)
-    assert view["title"] == "Pilot" and view["synopsis"] == "A start." and view["aspect_ratio"] == "portrait"
+# Arrival
+
+INT. KITCHEN - DAY
+
+Mara walks in.
+
+She sees the lantern.
+
+# Garden
+
+EXT. GARDEN - NIGHT
+
+Mara runs out.
+"""
+
+
+def test_new_pieces_start_from_their_type_s_template(world):
+    video = story.create_piece(world, "Pilot", "A start.", "portrait")
+    view = story.read_piece(world, video)
+    assert view["type"] == "video" and view["title"] == "Pilot" and view["aspect_ratio"] == "portrait"
     assert view["scenes"][0]["heading"] == "INT. PLACE - TIME OF DAY"
-    # Every scene and shot has its id from the start, and the template itself raises no problem.
-    assert not view["needs_ids"] and not view["problems"]
+    assert [clip["title"] for clip in view["clips"]] == ["First clip"] and view["clips"][0]["shot_count"] == 2
+    # Every section, scene and shot has its id from the start, and the template raises no problem.
+    assert not view["needs_ids"] and not view["problems"] and not view["lint"]
+    still = story.read_piece(world, story.create_piece(world, "Book", piece_type="still"))
+    assert still["type"] == "still" and still["clips"] == [] and "#" not in still["text"]
+    with pytest.raises(ValueError):
+        story.create_piece(world, "Odd", piece_type="poster")
 
 
-def test_save_tags_checks_and_keeps_ids(world, calls):
-    episode = story.create_episode(world, "Pilot")
-    result = story.save_text(world, episode, TEXT)
-    view = result["episode"]
-    scene = view["scenes"][0]
-    assert scene["id"] and scene["locations"] == ["kitchen"]
-    first, second = scene["shots"]
-    assert first["characters"] == ["mara"] and first["missing"] == ["Camera angle"]
-    assert first["dialogue"][0]["text"] == "Hello?"
-    assert view["text"] == TEXT and not view["needs_reprocess"]
-    assert "[[wb: id=" in (story.episode_dir(world, episode) / story.SCRIPT_FILE).read_text()
-
-    # Saving the same text again changes nothing and asks the model nothing.
-    calls.clear()
-    again = story.save_text(world, episode, TEXT)
-    assert not again["summary"]["changed"] and not calls
-    # Editing one shot keeps both ids and asks only about that shot.
-    edited = story.save_text(world, episode, TEXT.replace("Mara walks in.", "Mara walks in, slowly."))
-    assert [shot["id"] for shot in edited["episode"]["scenes"][0]["shots"]] == [first["id"], second["id"]]
+def test_saving_calls_no_model_and_keeps_ids(world, calls):
+    piece = story.create_piece(world, "Pilot")
+    view = story.save_text(world, piece, TEXT)["piece"]
+    first, second = view["scenes"][0]["shots"]
+    assert first["id"] and second["id"] and not first["tagged"] and not calls
+    assert view["text"] == TEXT and "[[wb: id=" in (story.piece_dir(world, piece) / story.SCRIPT_FILE).read_text()
+    again = story.save_text(world, piece, TEXT)
+    assert not again["summary"]["changed"]
+    edited = story.save_text(world, piece, TEXT.replace("Mara walks in.", "Mara walks in, slowly."))
+    assert [shot["id"] for shot in edited["piece"]["scenes"][0]["shots"]] == [first["id"], second["id"]]
     assert edited["summary"]["shots"]["modified"] == 1
-    assert [shot["key"] for scene in calls[0] for shot in scene["shots"]] == [first["id"]]
 
 
-def test_hand_tags_survive_edits(world, calls):
-    episode = story.create_episode(world, "Pilot")
-    shot = story.save_text(world, episode, TEXT)["episode"]["scenes"][0]["shots"][0]
-    story.set_shot(world, episode, shot["id"], characters=[], objects=["lantern"], duration=8)
-    view = story.save_text(world, episode, TEXT.replace("Mara walks in.", "Mara walks in, slowly."))["episode"]
-    edited = view["scenes"][0]["shots"][0]
-    assert edited["characters"] == [] and edited["objects"] == ["lantern"] and edited["duration"] == 8
+def test_a_piece_without_sections_is_one_clip(world):
+    piece = story.create_piece(world, "Pilot")
+    clip, = story.save_text(world, piece, TEXT)["piece"]["clips"]
+    assert clip["id"] == story.WHOLE_PIECE and clip["title"] == "Pilot" and clip["shot_count"] == 2
+    assert clip["duration"] == 10 and clip["price"] == 0.8 and clip["words"] == 1
+    assert "MARA\nHello?" in clip["text"] and "Hello?" not in clip["prompt_text"]
+    assert clip["prompt_text"].startswith("INT. KITCHEN - DAY\n\n= Mara finds the lantern.")
 
 
-def test_failed_tagging_still_saves(world, monkeypatch):
+def test_sections_make_clips_and_keep_their_ids_through_edits(world):
+    piece = story.create_piece(world, "Pilot")
+    arrival, garden = story.save_text(world, piece, CLIPS)["piece"]["clips"]
+    assert (arrival["title"], arrival["shot_count"], garden["title"], garden["shot_count"]) == ("Arrival", 2, "Garden", 1)
+    assert arrival["id"] != garden["id"] and len(arrival["scenes"]) == 1
+    # Renamed and moved around, a clip keeps its id (so its video and check) by the shots it holds.
+    renamed = CLIPS.replace("# Arrival", "# The kitchen").replace("# Garden", "# Outside")
+    after = story.save_text(world, piece, renamed)["piece"]["clips"]
+    assert [clip["id"] for clip in after] == [arrival["id"], garden["id"]]
+    # A new clip in between gets a new id; the others keep theirs.
+    inserted = CLIPS.replace("# Garden", "# Pause\n\nINT. HALL - DAY\n\nMara stops.\n\n# Garden")
+    after = story.save_text(world, piece, inserted)["piece"]["clips"]
+    assert after[0]["id"] == arrival["id"] and after[2]["id"] == garden["id"] and after[1]["id"] not in (
+        arrival["id"], garden["id"])
+    # Only the deepest level makes clips; one clip can hold two scenes.
+    nested = "Title: Pilot\n\n# Act\n\n## One\n\nINT. A - DAY\n\nA shot.\n\nINT. B - DAY\n\nAnother.\n"
+    clip, = story.save_text(world, piece, nested)["piece"]["clips"]
+    assert clip["title"] == "One" and len(clip["scenes"]) == 2
+
+
+def test_check_tags_lists_and_unlocks_the_clip(world, calls):
+    piece = story.create_piece(world, "Pilot")
+    clip = story.save_text(world, piece, TEXT)["piece"]["clips"][0]
+    assert clip["check"] is None and clip["next_steps"][0].startswith("Check this clip")
+    result = story.check(world, piece, "clip", clip["id"])
+    view, clip = result["piece"], result["piece"]["clips"][0]
+    assert result["warning"] is None and [call[0] for call in calls] == ["jev", "gemini"]
+    assert calls[0][3] == "video" and calls[1][2] == "video" and "Hello?" in calls[1][1]
+    assert view["scenes"][0]["locations"] == ["kitchen"] and view["scenes"][0]["shots"][0]["characters"] == ["mara"]
+    assert clip["check"]["missing"] == ["Camera"]
+    assert clip["check"]["assets"]["missing_assets"][0]["name"] == "table"
+    assert any("table" in step for step in clip["next_steps"])
+    # Tags do not change the text, so the check holds; an edit does not.
+    assert story.read_piece(world, piece)["clips"][0]["check"]
+    edited = story.save_text(world, piece, TEXT.replace("Mara walks in.", "Mara runs in."))["piece"]
+    assert edited["clips"][0]["check"] is None
+
+
+def test_check_only_adds_tags_and_skips_hand_tags(world, calls):
+    library.create_asset(world, "location", "garden", "A garden.")
+    piece = story.create_piece(world, "Pilot")
+    view = story.save_text(world, piece, TEXT)["piece"]
+    scene, (first, second) = view["scenes"][0], view["scenes"][0]["shots"]
+    story.set_scene(world, piece, scene["id"], ["garden"])
+    story.set_shot(world, piece, first["id"], characters=[], objects=["lantern"])
+    view = story.check(world, piece, "clip", story.WHOLE_PIECE)["piece"]
+    assert view["scenes"][0]["locations"] == ["garden"]
+    assert view["scenes"][0]["shots"][0]["characters"] == [] and view["scenes"][0]["shots"][0]["objects"] == ["lantern"]
+    assert view["scenes"][0]["shots"][1]["characters"] == ["mara"]
+    asked = calls[0][1][0]
+    assert not asked["tag"] and [shot["tag"] for shot in asked["shots"]] == [False, True]
+
+
+def test_a_failing_part_of_the_check_keeps_the_other(world, calls, monkeypatch):
     def broken(*_):
         raise RuntimeError("no key")
-    monkeypatch.setattr(tagging, "tag", broken)
-    episode = story.create_episode(world, "Pilot")
-    result = story.save_text(world, episode, TEXT)
-    assert "no key" in result["warning"]
-    assert result["episode"]["scenes"][0]["shots"][0]["id"]
-    assert result["episode"]["needs_reprocess"]
+    monkeypatch.setattr(gemini, "asset_list", broken)
+    piece = story.create_piece(world, "Pilot")
+    story.save_text(world, piece, TEXT)
+    result = story.check(world, piece, "clip", story.WHOLE_PIECE)
+    assert "no key" in result["warning"] and result["piece"]["clips"][0]["check"]["assets"] is None
+    monkeypatch.setattr(tagging, "check", broken)
+    with pytest.raises(RuntimeError):
+        story.check(world, piece, "clip", story.WHOLE_PIECE)
 
 
-def test_stale_frames_versions_and_restore(world, calls):
-    episode = story.create_episode(world, "Pilot")
-    shot = story.save_text(world, episode, TEXT)["episode"]["scenes"][0]["shots"][0]
-    frame = story.shots_dir(world, episode) / f"abcd1234-{shot['id']}-final.jpg"
+def test_a_still_scene_check_keeps_each_shot_s_answers(world, calls):
+    piece = story.create_piece(world, "Book", piece_type="still")
+    scene = story.save_text(world, piece, TEXT)["piece"]["scenes"][0]
+    assert scene["check"] is None
+    view = story.check(world, piece, "scene", scene["id"])["piece"]
+    assert calls[0][3] == "still" and calls[1][2] == "image"
+    assert view["scenes"][0]["check"]["assets"]["build_elsewhere"][0]["kind"] == "voice_over"
+    assert [shot["missing"] for shot in view["scenes"][0]["shots"]] == [["Camera angle"], ["Camera angle"]]
+    edited = story.save_text(world, piece, TEXT.replace("She sees", "She spots"))["piece"]
+    assert edited["scenes"][0]["check"] is None and edited["scenes"][0]["shots"][0]["missing"] == ["Camera angle"]
+    assert edited["scenes"][0]["shots"][1]["missing"] is None
+
+
+def test_clip_references_key_frames_and_lengths(world):
+    piece = story.create_piece(world, "Pilot")
+    view = story.save_text(world, piece, TEXT)["piece"]
+    scene, (first, second) = view["scenes"][0], view["scenes"][0]["shots"]
+    story.set_scene(world, piece, scene["id"], ["kitchen"])
+    story.set_shot(world, piece, first["id"], characters=["mara"], objects=[])
+    clip = story.read_piece(world, piece)["clips"][0]
+    # Tagged, but no images yet: nothing to send, and it says so.
+    assert clip["references"] == [] and clip["without_image"] == ["mara", "kitchen"]
+    frame = story.shots_dir(world, piece) / f"abcd1234-{second['id']}-final.jpg"
     frame.parent.mkdir(exist_ok=True)
     frame.write_bytes(b"jpg")
-    story.set_shot_file(world, episode, shot["id"], "final", frame)
-    assert not story.read_episode(world, episode)["scenes"][0]["shots"][0]["final_stale"]
+    story.set_shot_final(world, piece, second["id"], frame)
+    keyframe, = story.read_piece(world, piece)["clips"][0]["references"]
+    assert keyframe["kind"] == "keyframe" and keyframe["label"].startswith("key frame of shot 1.2: She sees")
+    story.set_shot(world, piece, second["id"], keyframe=False)
+    assert story.read_piece(world, piece)["clips"][0]["references"] == []
+    assert story.set_clip(world, piece, story.WHOLE_PIECE, 24)["clips"][0]["duration"] == 24
+    with pytest.raises(ValueError):
+        story.set_clip(world, piece, story.WHOLE_PIECE, 31)
 
-    preview = story.preview(world, episode, TEXT.replace("Mara walks in.", "Mara runs in."))
-    assert preview["summary"]["stale"] == {"frames": 1, "videos": 0}
-    edited = story.save_text(world, episode, TEXT.replace("Mara walks in.", "Mara runs in."))["episode"]
+
+def test_stale_frames_versions_and_restore(world):
+    piece = story.create_piece(world, "Pilot")
+    shot = story.save_text(world, piece, TEXT)["piece"]["scenes"][0]["shots"][0]
+    frame = story.shots_dir(world, piece) / f"abcd1234-{shot['id']}-final.jpg"
+    frame.parent.mkdir(exist_ok=True)
+    frame.write_bytes(b"jpg")
+    story.set_shot_final(world, piece, shot["id"], frame)
+    assert not story.read_piece(world, piece)["scenes"][0]["shots"][0]["final_stale"]
+
+    preview = story.preview(world, piece, TEXT.replace("Mara walks in.", "Mara runs in."))
+    assert preview["summary"]["stale"] == {"frames": 1}
+    edited = story.save_text(world, piece, TEXT.replace("Mara walks in.", "Mara runs in."))["piece"]
     assert edited["scenes"][0]["shots"][0]["final_stale"]
 
-    removed = story.save_text(world, episode, TEXT.replace("Mara walks in.\n\nMARA\nHello?\n\n", ""))
+    removed = story.save_text(world, piece, TEXT.replace("Mara walks in.\n\nMARA\nHello?\n\n", ""))
     assert removed["summary"]["unlinked"]["frames"] == 1
-    assert [entry["id"] for entry in removed["episode"]["unlinked"]] == [shot["id"]]
-
-    # Restoring the version before the removal links the frame again.
-    versions = story.list_versions(world, episode)
-    restored = story.restore_version(world, episode, versions[0]["name"])
+    assert [entry["id"] for entry in removed["piece"]["unlinked"]] == [shot["id"]]
+    restored = story.restore_version(world, piece, story.list_versions(world, piece)[0]["name"])
     assert restored["scenes"][0]["shots"][0]["id"] == shot["id"]
     assert restored["scenes"][0]["shots"][0]["final_path"] and not restored["unlinked"]
 
 
-def test_reprocess_fills_in_an_edited_file(world, calls):
-    episode = story.create_episode(world, "Pilot")
-    story.save_text(world, episode, TEXT)
-    path = story.episode_dir(world, episode) / story.SCRIPT_FILE
-    path.write_text(path.read_text() + "\nA shot added in another app.\n")
-    assert story.reprocess_preview(world, episode)["ids"] == 1
-    view = story.reprocess(world, episode)["episode"]
-    assert all(shot["id"] and shot["tagged"] for shot in view["scenes"][0]["shots"])
+def test_reprocess_gives_ids_to_an_edited_file(world, calls):
+    piece = story.create_piece(world, "Pilot")
+    story.save_text(world, piece, TEXT)
+    path = story.piece_dir(world, piece) / story.SCRIPT_FILE
+    path.write_text(path.read_text() + "\n# Later\n\nA shot added in another app.\n")
+    assert story.reprocess_preview(world, piece)["ids"] == 2
+    view = story.reprocess(world, piece)["piece"]
+    assert not view["needs_ids"] and not calls
 
 
-def test_unknown_names_are_problems(world, calls):
-    episode = story.create_episode(world, "Pilot")
-    text = TEXT.replace("MARA\nHello?", "GHOST\nBoo.")
-    view = story.save_text(world, episode, text)["episode"]
+def test_unknown_names_are_problems(world):
+    piece = story.create_piece(world, "Pilot")
+    view = story.save_text(world, piece, TEXT.replace("MARA\nHello?", "GHOST\nBoo."))["piece"]
     assert any("GHOST speaks" in problem["message"] for problem in view["problems"])
 
 
-def test_rename_references(world, calls):
-    episode = story.create_episode(world, "Pilot")
-    story.save_text(world, episode, TEXT)
-    story.rename_references(world, "characters", "mara", "mara_jones")
-    assert story.read_episode(world, episode)["scenes"][0]["shots"][0]["characters"] == ["mara_jones"]
+def test_unknown_tags_are_listed_apart_from_the_script_s_problems(world):
+    piece = story.create_piece(world, "Pilot")
+    view = story.save_text(world, piece, TEXT)["piece"]
+    scene, shot = view["scenes"][0], view["scenes"][0]["shots"][0]
+    story.set_scene(world, piece, scene["id"], ["nowhere"])
+    story.set_shot(world, piece, shot["id"], characters=["mara", "a_clip"], objects=[])
+    view = story.read_piece(world, piece)
+    assert not view["problems"]
+    assert [(tag["scope"], tag["field"], tag["name"], tag["label"]) for tag in view["unknown_tags"]] == [
+        ("scene", "locations", "nowhere", "scene 1"), ("shot", "characters", "a_clip", "shot 1.1")]
+
+
+def test_episodes_become_video_pieces(world):
+    old = world_dir(world) / "episodes" / "pilot"
+    old.mkdir(parents=True)
+    (old / "script.fountain").write_text("Title: Pilot\n\nINT. A - DAY [[wb: id=s1]]\n\nA shot. [[wb: id=a1; dur=8]]\n")
+    (old / "episode.json").write_text(json.dumps({"aspect_ratio": "square", "video_model": "minimax-h3-fast",
+                                                  "shots": {"a1": {"video": "shots/old-video.mp4"}}}))
+    assert story.list_pieces(world) == ["pilot"]
+    view = story.read_piece(world, "pilot")
+    assert view["type"] == "video" and view["aspect_ratio"] == "square" and view["clips"][0]["shot_count"] == 1
+    moved = world_dir(world) / "pieces" / "pilot"
+    assert (moved / "piece.json").is_file() and not (world_dir(world) / "episodes").exists()
+    # What the old shot pointed at stays recorded.
+    assert story._read(world, "pilot")[1]["shots"]["a1"]["video"] == "shots/old-video.mp4"
 
 
 def test_converts_an_episode_from_before_fountain(world):
-    directory = story.episodes_dir(world) / "old"
+    directory = story.pieces_dir(world) / "old"
     (directory / "scene1").mkdir(parents=True)
     (directory / "scene1" / "11111111-shot1-final.jpg").write_bytes(b"jpg")
-    (directory / "scene1" / "22222222-shot1-video.mp4").write_bytes(b"mp4")
     (directory / "script.json").write_text(json.dumps({
         "title": "Old one", "synopsis": "Before.", "aspect_ratio": "square", "final_provider": "runware",
         "scenes": [{
@@ -160,73 +288,39 @@ def test_converts_an_episode_from_before_fountain(world):
             "characters": ["mara"], "locations": ["kitchen"], "objects": ["lantern"],
             "shots": [
                 {"id": "shot1", "type": "Wide shot", "action": "MARA", "final": "11111111-shot1-final.jpg",
-                 "video": "22222222-shot1-video.mp4", "duration": 8, "camera": "Push in", "end_on_next": True},
+                 "duration": 8, "camera": "Push in"},
                 {"id": "shot2", "type": None, "action": "", "camera": "Static"},
             ],
         }],
     }))
-    view = story.read_episode(world, "old")
+    view = story.read_piece(world, "old")
     assert view["title"] == "Old one" and view["aspect_ratio"] == "square" and view["final_provider"] == "nano-banana"
     scene = view["scenes"][0]
     assert scene["heading"] == "the kitchen" and scene["summary"] == "Mara arrives." and scene["locations"] == ["kitchen"]
     first, second = scene["shots"]
     assert first["action"] == "Wide shot. MARA Camera: push in."
     assert first["characters"] == ["mara"] and first["objects"] == ["lantern"]
-    assert first["duration"] == 8 and first["end_on_next"]
-    assert first["final_path"] and first["video_path"] and not first["final_stale"] and not first["video_stale"]
+    assert first["final_path"] and not first["final_stale"]
     assert second["action"] == "(No action yet.)"
     assert (directory / "script.json").is_file()
 
 
-def test_episodes_are_listed_newest_first(world):
-    names = [story.create_episode(world, title) for title in ("First", "Second", "Third")]
-    assert story.list_episodes(world) == names[::-1]
-    # Saving an older episode does not move it up: the order is by when each was created.
+def test_pieces_are_listed_newest_first(world):
+    names = [story.create_piece(world, title) for title in ("First", "Second", "Third")]
+    assert story.list_pieces(world) == names[::-1]
     story.set_settings(world, names[0], aspect_ratio="portrait")
-    assert story.list_episodes(world)[-1] == names[0]
-
-
-def test_the_video_model_is_kept_per_episode(world):
-    episode = story.create_episode(world, "Pilot")
-    assert story.read_episode(world, episode)["video_model"] == "magi-2"
-    story.set_settings(world, episode, video_model="gemini-omni-flash-1.2")
-    assert story.read_episode(world, episode)["video_model"] == "gemini-omni-flash-1.2"
+    assert story.list_pieces(world)[-1] == names[0]
+    assert story.set_settings(world, names[0], piece_type="still")["type"] == "still"
     with pytest.raises(ValueError):
-        story.set_settings(world, episode, video_model="no-such-model")
+        story.set_settings(world, names[0], piece_type="poster")
 
 
-def test_the_model_only_adds_tags(world, monkeypatch):
-    """An edit re-asks the model, but it never takes away a tag or changes a scene's location."""
-    library.create_asset(world, "character", "tom", "A boy.")
-    library.create_asset(world, "location", "garden", "A garden.")
-    replies = [("kitchen", ["mara"]), ("garden", ["tom"])]
-
-    def fake(world_data, scenes):
-        location, chars = replies.pop(0)
-        return {
-            "scenes": {scene["key"]: [location] for scene in scenes if scene["tag"]},
-            "shots": {shot["key"]: {"chars": chars, "objs": [], "missing": []}
-                      for scene in scenes for shot in scene["shots"]},
-        }
-    monkeypatch.setattr(tagging, "tag", fake)
-    episode = story.create_episode(world, "Pilot")
-    story.save_text(world, episode, TEXT)
-    edited = TEXT.replace("INT. KITCHEN - DAY", "INT. KITCHEN - NIGHT").replace("Mara walks in.", "Mara walks in with Tom.")
-    view = story.save_text(world, episode, edited)["episode"]
-    scene = view["scenes"][0]
-    assert scene["locations"] == ["kitchen"]
-    assert scene["shots"][0]["characters"] == ["mara", "tom"]
-
-
-def test_frame_and_video_prompts_use_their_own_part():
-    scene = {"heading": "INT. KITCHEN - DAY", "summary": ""}
-    shot = {"action": "Frame: Mara in the door, scared.\nAnimation: She walks in."}
-    frame = story.frame_description(scene, shot, [])
-    video = story.shot_description(scene, shot, [])
-    assert "Mara in the door, scared." in frame and "walks in" not in frame and "Frame:" not in frame
-    assert "She walks in." in video and "scared" not in video and "Animation:" not in video
-    plain = {"action": "Mara walks in."}
-    assert "Mara walks in." in story.frame_description(scene, plain, []) and "Mara walks in." in story.shot_description(scene, plain, [])
+def test_frame_prompts_say_what_the_frame_is_for():
+    scene = {"heading": "INT. KITCHEN - DAY", "summary": "The whole scene."}
+    shot = {"action": "Mara in the door, scared."}
+    still = story.frame_description(scene, shot, ["mara (character)"], "still")
+    assert "Mara in the door, scared." in still and "one finished picture" in still and "The whole scene" not in still
+    assert "key frame" in story.frame_description(scene, shot, [], "video")
 
 
 def test_cast_lines_describe_only_assets_without_an_image():
@@ -234,56 +328,3 @@ def test_cast_lines_describe_only_assets_without_an_image():
     assets = {"mara": {"name": "mara", "description": "A girl.", "variations": []}}
     assert _cast_line(assets, "mara", "character", has_image=True) == "mara (character)"
     assert _cast_line(assets, "mara", "character", has_image=False) == "mara (character): A girl."
-
-
-MIXED = """Title: Pilot
-
-INT. KITCHEN - DAY
-
-Frame: Wide on Mara at the table.
-Animation: She lifts the lantern.
-
-Motion graphics: a map of the valley, a red line traced along the river.
-"""
-
-
-def test_shot_type_is_set_by_hand_and_kept(world, calls):
-    episode = story.create_episode(world, "Pilot")
-    shots = story.save_text(world, episode, MIXED)["episode"]["scenes"][0]["shots"]
-    # Every shot starts as animation; an unmarked one is flagged until it is an insert.
-    assert [shot["type"] for shot in shots] == ["animation", "animation"]
-    assert any(item.get("part") for item in story.read_episode(world, episode)["lint"])
-    view = story.set_shot(world, episode, shots[1]["id"], shot_type="graphics")
-    insert = view["scenes"][0]["shots"][1]
-    assert insert["insert"] and insert["type"] == "graphics" and insert["card_stale"]
-    # Inserts need no Frame: and Animation: lines, saved or in a preview of unsaved text.
-    assert not any(item.get("part") for item in view["lint"])
-    preview = story.preview(world, episode, MIXED.replace("red line", "blue line"))
-    assert not any(item.get("part") for item in preview["lint"])
-    # Edits keep the type; animation again drops it from the note.
-    edited = story.save_text(world, episode, MIXED.replace("red line", "blue line"))["episode"]
-    assert edited["scenes"][0]["shots"][1]["type"] == "graphics"
-    back = story.set_shot(world, episode, shots[1]["id"], shot_type="animation")
-    assert not back["scenes"][0]["shots"][1]["insert"]
-    assert "type=" not in (story.episode_dir(world, episode) / story.SCRIPT_FILE).read_text()
-    with pytest.raises(ValueError):
-        story.set_shot(world, episode, shots[1]["id"], shot_type="cartoon")
-
-
-def test_insert_cards_are_drawn_at_frame_size_and_redrawn_on_change(world, calls):
-    from PIL import Image
-    episode = story.create_episode(world, "Pilot", aspect_ratio="portrait")
-    shot = story.save_text(world, episode, MIXED)["episode"]["scenes"][0]["shots"][1]
-    story.set_shot(world, episode, shot["id"], shot_type="footage", duration=2)
-    view = story.render_cards(world, episode)
-    first = view["scenes"][0]["shots"][1]
-    assert first["card_path"] and not first["card_stale"]
-    # Only inserts get a card.
-    assert not view["scenes"][0]["shots"][0]["card_path"]
-    with Image.open(story.episode_dir(world, episode).parent.parent.parent.parent / first["card_path"]) as image:
-        assert image.size == story.card_size(story._read(world, episode)[1]) and image.height > image.width
-    # Rendering again with nothing changed draws nothing new; a new length does.
-    assert story.render_cards(world, episode)["scenes"][0]["shots"][1]["card_path"] == first["card_path"]
-    story.set_shot(world, episode, shot["id"], duration=3)
-    assert story.read_episode(world, episode)["scenes"][0]["shots"][1]["card_stale"]
-    assert story.render_cards(world, episode)["scenes"][0]["shots"][1]["card_path"] != first["card_path"]

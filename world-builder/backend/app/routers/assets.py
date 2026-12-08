@@ -32,7 +32,8 @@ from app.assets.generation import (
 from app.assets.prompt_manager import (
     ASSET_DIRS, LEGACY_VIEW_CHANGES, STYLES, build_prompt, variation_description,
 )
-from app.assets.tagging import CHECK_GROUPS, CHECKLIST, NEEDS_CHARACTERS, TEXT_MODEL
+from app.assets.gemini import ELSEWHERE_KINDS, MODEL as GEMINI_MODEL
+from app.assets.tagging import CLIP_CHECKS, FRAME_CHECKS, NEEDS_CHARACTERS, TEXT_MODEL
 from app.assets.worlds import DEFAULT_WORLD, read_style, slugify, world_dir
 from app.routers.common import call, check_world, provider_errors, rendering
 
@@ -199,7 +200,7 @@ def _render_many(world: str, asset_type: str, name: str, jobs: List[Job],
 
 @router.get("/options")
 def options() -> Dict:
-    """What the forms offer. ``styles`` are the presets a new world can start from; ``aspect_ratios`` are for episodes."""
+    """What the forms offer. ``styles`` are the presets a new world can start from; ``aspect_ratios`` are for pieces."""
     return {
         "asset_types": list(ASSET_DIRS),
         "styles": STYLES,
@@ -209,21 +210,21 @@ def options() -> Dict:
         "default_final_provider": DEFAULT_FINAL_PROVIDER,
         "price_estimates": PRICE_ESTIMATES,
         "aspect_ratios": list(ASPECT_RATIOS),
-        "checklist": CHECKLIST,
-        "checklist_groups": CHECK_GROUPS,
-        "checklist_needs_characters": NEEDS_CHARACTERS,
-        "shot_types": story.SHOT_TYPES,
+        "piece_types": story.PIECE_TYPES,
+        "clip_checks": list(CLIP_CHECKS),
+        "frame_checks": list(FRAME_CHECKS),
+        "frame_checks_need_characters": NEEDS_CHARACTERS,
+        "elsewhere_kinds": ELSEWHERE_KINDS,
         "text_model": TEXT_MODEL,
+        "asset_list_model": GEMINI_MODEL,
         "default_world": DEFAULT_WORLD,
         "video": {
-            "models": {
-                key: {"name": model["name"], "resolution": model["resolution"],
-                      "usd_per_second": model["usd_per_second"], "durations": list(model["durations"])}
-                for key, model in video.VIDEO_MODELS.items()
-            },
-            "default_model": video.DEFAULT_VIDEO_MODEL,
+            "name": video.VIDEO_MODELS[video.DEFAULT_VIDEO_MODEL]["name"],
+            "resolution": video.VIDEO_MODELS[video.DEFAULT_VIDEO_MODEL]["resolution"],
+            "usd_per_second": video.VIDEO_MODELS[video.DEFAULT_VIDEO_MODEL]["usd_per_second"],
             "durations": list(video.DURATIONS),
             "default_duration": video.DEFAULT_DURATION,
+            "max_references": video.MAX_REFERENCES,
         },
     }
 
@@ -231,15 +232,15 @@ def options() -> Dict:
 @router.get("")
 def get_assets(world: str, asset_type: Optional[str] = None) -> Dict:
     """One world's characters, objects and locations, in ``world.json`` order, each with its variations, and where
-    each is used (``used_in``: how many shots, or scenes for a location, and in which episodes)."""
+    each is used (``used_in``: how many shots, or scenes for a location, and in which pieces)."""
     _check(world, asset_type or "character")
     assets = call(library.list_assets, world, asset_type)
     used = story.usage(world)
     for asset in assets:
         tags = used[ASSET_DIRS[asset["asset_type"]]]
-        asset["used_in"] = tags.get(asset["name"], {"count": 0, "episodes": []})
+        asset["used_in"] = tags.get(asset["name"], {"count": 0, "pieces": []})
         for variation in asset["variations"]:
-            variation["used_in"] = tags.get(variation["ref"], {"count": 0, "episodes": []})
+            variation["used_in"] = tags.get(variation["ref"], {"count": 0, "pieces": []})
     return {"assets": assets}
 
 
@@ -316,7 +317,8 @@ def add_variation(
     if asset_type == "location" and asset["variations"] and not description.strip():
         raise HTTPException(422, "Describe what is different in this variation of the location.")
     # Held from the duplicate check until the render is saved, so two clicks never pay twice.
-    with rendering([(world, asset_type, name, slug)], f"{name!r}'s {slug!r} variation"):
+    with rendering([(world, asset_type, name, slug)], f"{name!r}'s {slug!r} variation", world=world,
+                   kind="variation", unit=name):
         if library.variation_named(_asset(world, asset_type, name), slug) is not None:
             raise HTTPException(409, f"{name!r} already has a variation called {slug!r}.")
         with tempfile.TemporaryDirectory() as staging:
@@ -349,5 +351,5 @@ def regenerate(body: Regenerate) -> Dict:
     variations = [library.variation_named(asset, variation_name) for variation_name in names]
     jobs = [(v["name"], v["description"], library.reference_files(body.world, v)) for v in variations]
     keys = [(body.world, body.asset_type, body.name, n) for n in names]
-    with rendering(keys, f"A variation of {body.name!r}"):
+    with rendering(keys, f"A variation of {body.name!r}", world=body.world, kind="variation", unit=body.name):
         return _render_many(body.world, body.asset_type, body.name, jobs, provider, anchor=first)
