@@ -1,60 +1,76 @@
-"""The story routes, end to end through FastAPI (the text model is faked)."""
+"""The piece routes, end to end through FastAPI (Jev, Gemini and the video model are faked)."""
 
 import uuid
 
 from fastapi.testclient import TestClient
 
-from app.assets import tagging
+from app.assets import video
 from app.assets.worlds import create_world
 from app.main import app
+from tests.test_story import CLIPS, calls  # noqa: F401 (fixture)
 
 client = TestClient(app)
 
 
-def test_episode_routes(monkeypatch):
-    monkeypatch.setattr(tagging, "tag", lambda world, scenes: {"scenes": {}, "shots": {}})
+def test_piece_routes(calls):
     world = create_world(f"w{uuid.uuid4().hex[:8]}", style="flat")
-    base = f"/worlds/{world}/episodes"
+    base = f"/worlds/{world}/pieces"
     name = client.post(base, json={"title": "Pilot"}).json()["name"]
-    text = client.get(f"{base}/{name}").json()["text"]
-    edited = text.replace("Animation: What moves in it.", "Animation: What moves in it.\n\nOne more shot.")
+    assert client.get(f"{base}/{name}").json()["type"] == "video"
 
-    preview = client.post(f"{base}/{name}/preview", json={"text": edited}).json()
+    preview = client.post(f"{base}/{name}/preview", json={"text": CLIPS}).json()
     assert preview["summary"]["changed"] and any(e["type"] == "heading" for e in preview["elements"])
+    saved = client.put(f"{base}/{name}/text", json={"text": CLIPS}).json()
+    arrival, garden = saved["piece"]["clips"]
+    assert arrival["shot_count"] == 2 and not calls
 
-    saved = client.put(f"{base}/{name}/text", json={"text": edited}).json()
-    shots = saved["episode"]["scenes"][0]["shots"]
-    assert len(shots) == 3 and all(shot["id"] for shot in shots)
-
-    patched = client.patch(f"{base}/{name}/shots/{shots[0]['id']}", json={"duration": 10}).json()
-    assert patched["scenes"][0]["shots"][0]["duration"] == 10
-    assert client.patch(f"{base}/{name}/shots/{shots[0]['id']}", json={"duration": 31}).status_code == 400
+    clip_url = f"{base}/{name}/clips/{arrival['id']}"
+    assert client.patch(clip_url, json={"duration": 24}).json()["clips"][0]["duration"] == 24
+    assert client.patch(clip_url, json={"duration": 31}).status_code in (400, 422)
+    shot = arrival["shots"][0]
+    patched = client.patch(f"{base}/{name}/shots/{shot}", json={"keyframe": False}).json()
+    assert patched["scenes"][0]["shots"][0]["keyframe"] is False
     assert client.patch(f"{base}/{name}", json={"aspect_ratio": "square"}).json()["aspect_ratio"] == "square"
-    assert client.get(f"{base}/{name}/versions").json()["versions"]
+    assert client.patch(f"{base}/{name}", json={"type": "still"}).json()["clips"] == []
+    client.patch(f"{base}/{name}", json={"type": "video"})
+
+    # Generating waits for a check of the current text.
+    assert client.post(f"{clip_url}/video").status_code == 409
+    checked = client.post(f"{clip_url}/check").json()
+    assert checked["warning"] is None and checked["piece"]["clips"][0]["check"]["missing"] == ["Camera"]
+    assert client.post(f"{base}/{name}/clips/nope/check").status_code == 404
+    assert client.post(f"{base}/{name}/clips/nope/video").status_code == 404
     assert client.post(f"{base}/{name}/shots/nope/generate").status_code == 404
-    assert client.get(f"{base}").json()["episodes"][0]["shot_count"] == 3
-    options = client.get("/assets/options").json()
-    assert options["checklist"] and options["text_model"] == "jev-1.14.0"
+    assert client.get(f"{base}/{name}/versions").json()["versions"]
+    listed = client.get(base).json()["pieces"][0]
+    assert listed["clip_count"] == 2 and listed["type"] == "video"
 
 
-def test_inserts_are_not_rendered(monkeypatch):
-    monkeypatch.setattr(tagging, "tag", lambda world, scenes: {"scenes": {}, "shots": {}})
+def test_a_checked_clip_renders_with_its_references(calls, monkeypatch):
+    sent = []
+
+    def fake(world, label, description, labels, references, style, directory, duration, model=None, ratio=None):
+        sent.append((description, labels, duration, ratio))
+        directory.mkdir(parents=True, exist_ok=True)
+        path = directory / f"abcd-{label}.mp4"
+        path.write_bytes(b"mp4")
+        return path
+
+    monkeypatch.setattr(video, "generate_video", fake)
     world = create_world(f"w{uuid.uuid4().hex[:8]}", style="flat")
-    base = f"/worlds/{world}/episodes"
-    name = client.post(base, json={"title": "Pilot"}).json()["name"]
-    shot = client.get(f"{base}/{name}").json()["scenes"][0]["shots"][0]
-    url = f"{base}/{name}/shots/{shot['id']}"
-    patched = client.patch(url, json={"type": "footage", "duration": 1}).json()
-    assert patched["scenes"][0]["shots"][0]["insert"] and patched["scenes"][0]["shots"][0]["duration"] == 1
-    assert client.post(f"{url}/generate").status_code == 422
-    assert client.post(f"{url}/video").status_code == 422
-    assert client.post(f"{base}/{name}/cards").json()["scenes"][0]["shots"][0]["card_path"].endswith("-card.png")
-    assert client.patch(url, json={"type": "cartoon"}).status_code == 400
-    assert client.get("/assets/options").json()["shot_types"]["graphics"] == "Motion graphics"
+    base = f"/worlds/{world}/pieces"
+    name = client.post(base, json={"title": "Pilot", "aspect_ratio": "portrait"}).json()["name"]
+    clip = client.put(f"{base}/{name}/text", json={"text": CLIPS}).json()["piece"]["clips"][1]
+    url = f"{base}/{name}/clips/{clip['id']}"
+    client.post(f"{url}/check")
+    rendered = client.post(f"{url}/video").json()["clips"][1]
+    assert rendered["video_path"] and not rendered["video_stale"] and "_video_hash" not in rendered
+    description, labels, duration, ratio = sent[0]
+    assert "Mara runs out." in description and duration == 10 and ratio == "9:16"
 
 
-def test_render_seconds():
-    from app.assets import video
-    assert video.render_seconds(1, "minimax-h3-fast") == 5
-    assert video.render_seconds(7, "minimax-h3-fast") == 8
-    assert video.render_seconds(15, "gemini-omni-flash-1.2") is None
+def test_options_name_the_clip_model_and_checks():
+    options = client.get("/assets/options").json()
+    assert options["piece_types"] == {"video": "Video", "still": "Still"}
+    assert options["video"]["durations"][0] == 4 and options["video"]["durations"][-1] == 30
+    assert options["video"]["max_references"] == 10 and options["clip_checks"] and options["elsewhere_kinds"]

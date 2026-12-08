@@ -9,7 +9,7 @@ from app.routers import assets, story, worlds
 TAGS = [
     {"name": "assets", "description": "Browse, generate, move and delete character, object and location images."},
     {"name": "worlds", "description": "The settings assets are grouped into, each with its own style."},
-    {"name": "story", "description": "Episodes, scenes and storyboard shots, with their scripts."},
+    {"name": "story", "description": "Pieces (video or still): their scripts, clips, scenes and shots, checks and renders."},
 ]
 
 app = FastAPI(title="World Builder API", openapi_tags=TAGS)

@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.assets import costs
 from app.assets.library import list_assets
-from app.assets.story import list_episodes
+from app.assets.story import list_pieces
 from app.assets.worlds import (
     create_world, delete_world, list_worlds, read_context, read_style, rename_world, write_context, write_style,
 )
@@ -33,10 +33,10 @@ class Context(BaseModel):
 
 @router.get("")
 def get_worlds() -> Dict:
-    """Every world with its asset and episode counts."""
+    """Every world with its asset and piece counts."""
     return {
         "worlds": [
-            {"name": w, "asset_count": len(list_assets(w)), "episode_count": len(list_episodes(w))}
+            {"name": w, "asset_count": len(list_assets(w)), "piece_count": len(list_pieces(w))}
             for w in list_worlds()
         ]
     }

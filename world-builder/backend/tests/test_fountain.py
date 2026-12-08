@@ -1,4 +1,4 @@
-"""The Fountain parser, the app's notes and the linter."""
+"""The Fountain parser, sections, the app's notes and the linter."""
 
 from app.assets import fountain
 
@@ -37,28 +37,31 @@ def test_title_page_scenes_and_shots():
     assert kitchen["note"] == {"id": "s1", "loc": ["kitchen"]}
     first, second = kitchen["shots"]
     assert first["action"] == "Wide. MARA steps in.\nShe stops."  # the user's note is not part of the action
-    assert first["note"] == {"id": "a1", "dur": "8", "chars": ["mara"]}
+    assert first["note"] == {"id": "a1", "dur": "8", "chars": ["mara"]}  # an older key, still read
     assert first["dialogue"] == [
         {"character": "mara", "cue": "MARA", "parenthetical": "(whispering)", "text": "Who lit this?"}
     ]
     assert second["action"] == "Close on the lantern." and second["note"] == {}
     assert [shot["action"] for shot in garden["shots"]] == ["The fox waits."]
-    # Only the hint to split each shot into Frame: and Animation:.
-    assert len(parsed["lint"]) == 3 and all("Frame:" in item["message"] for item in parsed["lint"])
+    # Plain Fountain: nothing to flag.
+    assert parsed["lint"] == [] and parsed["sections"] == []
 
 
-def test_frame_and_animation():
-    marked = fountain.split_action("Frame: Wide, low angle. Mara crouches.\nAnimation: She stands.\nThe camera pushes in.")
-    assert marked == {"frame": "Wide, low angle. Mara crouches.", "animation": "She stands.\nThe camera pushes in.",
-                      "marked": True}
-    assert fountain.split_action("Mara walks in.") == {"frame": "Mara walks in.", "animation": "Mara walks in.",
-                                                        "marked": False}
-    script = "INT. KITCHEN - DAY\n\nframe: Mara in the door.\nANIMATION: She walks in.\n\nFrame: The lantern.\n"
+def test_sections_and_their_notes():
+    script = ("# Act one\n\n## Opening [[wb: id=c1]]\n\nINT. A - DAY\n\nShe waits.\n\n## Turn\n\nShe runs.\n")
     parsed = fountain.parse(script)
-    assert len(parsed["scenes"][0]["shots"]) == 2
-    assert [item["message"] for item in parsed["lint"]] == [
-        "This shot has no Animation: line. Frame: and Animation: go in the same paragraph, with no blank line "
-        "between them."]
+    act, opening, turn = parsed["sections"]
+    assert (act["title"], act["level"], act["note"]) == ("Act one", 1, {})
+    assert (opening["title"], opening["level"], opening["note"]) == ("Opening", 2, {"id": "c1"})
+    assert turn["line"] == 8 and [shot["action"] for shot in parsed["scenes"][0]["shots"]] == ["She waits.", "She runs."]
+    annotated = fountain.annotate(fountain.strip_notes(script), [{}], [[{}, {}]], [{}, {"id": "c1"}, {"id": "c2"}])
+    assert "## Opening [[wb: id=c1]]" in annotated and "## Turn [[wb: id=c2]]" in annotated
+    assert any(element["type"] == "section" for element in parsed["elements"])
+
+
+def test_older_keys_are_dropped_on_write():
+    assert fountain.format_note({"id": "x", "dur": "8", "type": "footage", "chars": ["mara"]}) == \
+        "[[wb: id=x; chars=mara]]"
 
 
 def test_strip_and_annotate_round_trip():
@@ -67,7 +70,7 @@ def test_strip_and_annotate_round_trip():
     parsed = fountain.parse(SCRIPT)
     scene_notes = [scene["note"] for scene in parsed["scenes"]]
     shot_notes = [[shot["note"] for shot in scene["shots"]] for scene in parsed["scenes"]]
-    assert fountain.annotate(clean, scene_notes, shot_notes) == SCRIPT
+    assert fountain.annotate(clean, scene_notes, shot_notes) == SCRIPT.replace("dur=8; ", "")
 
 
 def test_note_on_its_own_line_goes_to_the_shot_before():

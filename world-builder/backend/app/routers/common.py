@@ -29,6 +29,8 @@ def provider_errors(provider: str) -> Iterator[None]:
     """Answer 502 with the reason when a render fails, whatever the provider raised."""
     try:
         yield
+    except HTTPException:
+        raise
     except Exception as exc:
         raise HTTPException(502, f"{provider}: {exc}") from exc
 

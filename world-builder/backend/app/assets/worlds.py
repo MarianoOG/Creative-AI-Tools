@@ -1,15 +1,15 @@
-"""Worlds: the folders under ``WORLDS_DIR``, each holding one setting's ``world.json``, images and episodes.
+"""Worlds: the folders under ``WORLDS_DIR``, each holding one setting's ``world.json``, images and pieces.
 
     <WORLDS_DIR>/<world>/world.json             style, context, characters, locations, objects
     <WORLDS_DIR>/<world>/<asset-type-dir>/<file>
-    <WORLDS_DIR>/<world>/episodes/...            (see story.py)
+    <WORLDS_DIR>/<world>/pieces/...              (see story.py)
 
 ``world.json`` decides which assets exist, the way ``script.json`` decides the
 scenes: an image in a folder that it does not name is an orphan and is never
 shown. A world from before ``world.json`` gets one on first read, built from its
 ``style.txt`` and the newest file of each asset name.
 
-Nothing in the app ever removes a file: deleting a world, an episode or a scene
+Nothing in the app ever removes a file: deleting a world or a piece
 moves its folder into a hidden ``.deleted/`` folder next to it.
 """
 
@@ -34,7 +34,7 @@ LEGACY_STYLE_FILE = "style.txt"
 LEGACY_VARIATION = "original"
 #: What that one image is called for a location (locations were single views before they became panoramas).
 LEGACY_LOCATION_VARIATION = "establishing"
-#: Where deleted worlds, episodes and scenes are moved, inside their parent folder.
+#: Where deleted worlds and pieces are moved, inside their parent folder.
 DELETED_DIR = ".deleted"
 
 IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
@@ -48,12 +48,12 @@ _LEGACY_PROVIDERS = ("openai", "gemini")
 
 
 def slugify(name: str) -> str:
-    """Reduce a typed name to a safe path segment (used for worlds, episodes, scenes, assets and variations)."""
+    """Reduce a typed name to a safe path segment (used for worlds, pieces, assets and variations)."""
     return re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
 
 
 def _a(what: str) -> str:
-    """``what`` with its indefinite article: "a world", "an episode"."""
+    """``what`` with its indefinite article: "a world", "an asset"."""
     return f"{'an' if what[0] in 'aeiou' else 'a'} {what}"
 
 
