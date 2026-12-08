@@ -1,11 +1,12 @@
 """Video: each shot's final frame animated into a clip, and a zip of them all.
 
-Like the Script and Storyboard pages, the episode, the model (Runware MiniMax H3
-Fast at 768p or Gemini Omni Flash 1.2 at 720p, kept per episode) and Export all
-videos are in the sidebar, and a bar at the top (which stays on screen as the
-page scrolls) says how many videos are up to date and has Generate for the
-pending ones. Omni Flash renders up to 10 seconds from a frame, so longer
-shots need H3 Fast (or a shorter length).
+Like the Script and Storyboard pages, the episode, the model (Runware MAGI-2 at
+1080p, the default, MiniMax H3 Fast at 768p or Gemini Omni Flash 1.2 at 720p,
+kept per episode) and Export all videos are in the sidebar, and a bar at the top
+(which stays on screen as the page scrolls) says how many videos are up to date
+and has Generate for the pending ones. MAGI-2 renders any length from 4 to 30
+seconds; the other two only some lengths (H3 Fast 5, 6, 8, 10 or 15; Omni Flash
+up to 10 from a frame), so a shot of another length needs MAGI-2.
 
 Each shot is a row: its frame on the left, its video on the right, so a
 video that is missing, or out of date (made from another frame, or before the
@@ -36,6 +37,14 @@ from shared.worlds import render_world_switcher
 
 def clip_price(model: Dict, shot: Dict) -> float:
     return model['usd_per_second'] * shot['duration']
+
+
+def lengths(model: Dict) -> str:
+    """The clip lengths ``model`` renders: "4 to 30 s" for a run of seconds, "5, 6, 8, 10 or 15 s" otherwise."""
+    durations = sorted(model['durations'])
+    if durations == list(range(durations[0], durations[-1] + 1)):
+        return f"{durations[0]} to {durations[-1]} s"
+    return f"{', '.join(map(str, durations[:-1]))} or {durations[-1]} s"
 
 
 def renders(model: Dict, shot: Dict) -> bool:
@@ -69,7 +78,7 @@ def render_controls(world: str, episode: str, shot: Dict, video: Dict, model: Di
     too_long = not renders(model, shot)
     return button_col.button(
         f"{label} · {money(clip_price(model, shot))}", key=f"video_{shot['id']}", width='stretch', disabled=too_long,
-        help=f"{model['name']} renders up to {max(model['durations'])} s: shorten the clip or pick another model."
+        help=f"{model['name']} renders {lengths(model)}: change the clip's length or pick another model."
         if too_long else None,
     )
 
@@ -143,7 +152,7 @@ def render_sidebar(world: str, episode: str, script: Dict, video: Dict) -> Dict:
         )
         model = models[name]
         st.caption(f"**{money(model['usd_per_second'])} per second** of clip (list price; the billed figure is "
-                   f"logged). Up to {max(model['durations'])} s, no voices. The camera moves only as each "
+                   f"logged). {lengths(model).capitalize()}, no voices. The camera moves only as each "
                    "shot's action says.")
         files = export_files(script, 'video_path')
         # No "regenerate all": re-rendering every clip at once is too expensive to offer. One at a time only.
@@ -184,7 +193,7 @@ def main() -> None:
         if stale:
             status.append(f"{len(stale)} out of date")
         if too_long:
-            status.append(f"{len(too_long)} too long for {model['name']}")
+            status.append(f"{len(too_long)} of a length {model['name']} cannot render")
         if len(framed) < len(shots):
             status.append(f"{plural(len(shots) - len(framed), 'shot')} without a frame yet")
         status_col.caption(" · ".join(status) if shots else "No shots yet.")

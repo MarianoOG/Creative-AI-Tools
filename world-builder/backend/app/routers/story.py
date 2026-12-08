@@ -229,7 +229,7 @@ def _shot(world: str, episode: str, shot: str) -> tuple[Dict, Dict, Dict, Option
 def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame] = None) -> Dict:
     """Render a shot's final frame, replacing the one it had (whose file stays on disk).
 
-    It uses one of the Runware image models (the GPT ones at medium quality) at 1K, the size of the video, in the episode's
+    It uses one of the Runware image models (the GPT ones at medium quality) at 1K, in the episode's
     aspect ratio and the world's style. It is sent the design of every character and object tagged on the
     shot and every location tagged on its scene, their names (and descriptions only for those with no image), and the scene's heading and summary and
     the shot's ``Frame:`` text (not its ``Animation:`` text or its dialogue), and told to draw the shot's first
@@ -275,7 +275,7 @@ def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame
 def generate_shot_video(world: str, episode: str, shot: str, body: Optional[ShotVideo] = None) -> Dict:
     """Render a shot's video from its final frame, replacing the one it had (whose file stays on disk).
 
-    It uses one of Runware's video models (MiniMax H3 Fast at 768p or Gemini Omni Flash 1.2 at 720p) for the shot's clip length, starting from the shot's final frame and
+    It uses one of Runware's video models (MAGI-2 at 1080p, MiniMax H3 Fast at 768p or Gemini Omni Flash 1.2 at 720p) for the shot's clip length, starting from the shot's final frame and
     prompted with the shot's text (the scene's heading and summary, the shot's action and its tagged cast) and the
     world's style. The camera moves only as the action says. No dialogue or voices.
     """
@@ -285,8 +285,9 @@ def generate_shot_video(world: str, episode: str, shot: str, body: Optional[Shot
     if model not in video.VIDEO_MODELS:
         raise HTTPException(422, f"the video model must be one of {list(video.VIDEO_MODELS)}")
     if shot_data["duration"] not in video.VIDEO_MODELS[model]["durations"]:
-        raise HTTPException(422, f"{video.VIDEO_MODELS[model]['name']} renders clips of at most "
-                            f"{max(video.VIDEO_MODELS[model]['durations'])} seconds - shorten the shot or pick another model.")
+        raise HTTPException(422, f"{video.VIDEO_MODELS[model]['name']} renders clips of "
+                            f"{', '.join(map(str, video.VIDEO_MODELS[model]['durations']))} seconds, not "
+                            f"{shot_data['duration']} - change the shot's length or pick another model.")
     if not shot_data["final_path"]:
         raise HTTPException(422, "This shot has no final frame yet - generate it on the Storyboard first.")
     description = story.shot_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
@@ -301,5 +302,6 @@ def generate_shot_video(world: str, episode: str, shot: str, body: Optional[Shot
         path = video.generate_video(
             world, f"{shot}-video", description, style, directory / shot_data["final"], story.shots_dir(world, episode),
             duration=shot_data["duration"], end_frame=end_frame, model=model,
+            ratio=ASPECT_RATIOS[view["aspect_ratio"]],
         )
     return story.set_shot_file(world, episode, shot, "video", path, video_model=model)

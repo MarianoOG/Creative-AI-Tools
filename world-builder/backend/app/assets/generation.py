@@ -6,7 +6,7 @@ Files are written to the folder the caller passes (an asset-type folder, or a
 shot folder for final frames) as ``{uuid8}-{label}``, as JPEG. Characters and
 objects render at 2K and high quality; a location renders as one wide 3:1
 panorama of the whole place, which final frames crop into whatever angle a shot
-needs. Final frames render at 1K (the size of the 768p video they become), the
+needs. Final frames render at 1K (the video models upscale them), the
 GPT models at medium quality. Every render gets a new uuid, so nothing is ever
 overwritten. Runware reports what each task billed, so every logged cost is exact.
 """
@@ -70,7 +70,7 @@ ASPECT_RATIOS = {"landscape": "16:9", "square": "1:1", "portrait": "9:16", "pano
 #: Model family -> resolution -> ratio -> (width, height). The GPT models take any size (sides
 #: divisible by 16, 1:3 to 3:1); Nano Banana only the sizes its table lists, and no 3:1 (its
 #: "3:1" is 21:9); FLUX 3 Image likewise (its presets, 21:9 again); FLUX 3 Klein takes
-#: any size up to 4096 a side (multiples of 16). 1K matches the 768p video.
+#: any size up to 4096 a side (multiples of 16). Final frames use 1K; the video models upscale them.
 SIZES: Dict[str, Dict[str, Dict[str, tuple[int, int]]]] = {
     "gpt": {
         "2K": {"16:9": (2048, 1152), "1:1": (2048, 2048), "9:16": (1152, 2048), "3:1": (3072, 1024)},
@@ -95,7 +95,7 @@ QUALITY: dict[str, tuple[str, Optional[str]]] = {
     "low": ("low", None),
     "medium": ("medium", None),
     "high": ("high", "high"),
-    # Final frames: GPT at medium (enough for a 768p video, and much cheaper), Nano Banana unchanged.
+    # Final frames: GPT at medium (enough for the video, and much cheaper), Nano Banana unchanged.
     "frame": ("medium", "high"),
 }
 
@@ -104,7 +104,7 @@ QUALITY: dict[str, tuple[str, Optional[str]]] = {
 ASSET_ASPECT_RATIO = "landscape"
 ASSET_QUALITY = "high"
 ASSET_RESOLUTION = "2K"
-#: Final frames only feed the video, so they render at its size.
+#: Final frames only feed the video, which upscales them, so 1K is enough.
 FINAL_QUALITY = "frame"
 FINAL_RESOLUTION = "1K"
 

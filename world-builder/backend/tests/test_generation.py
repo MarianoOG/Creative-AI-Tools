@@ -105,3 +105,37 @@ def test_each_video_model_refuses_lengths_it_cannot_render(tmp_path):
         video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=15,
                              model="gemini-omni-flash-1.2")
     assert video.price(10, "gemini-omni-flash-1.2") == 0.7
+    with pytest.raises(ValueError, match="not 7"):
+        video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=7, model="minimax-h3-fast")
+    with pytest.raises(ValueError, match="not 31"):
+        video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=31, model="magi-2")
+    assert video.DEFAULT_VIDEO_MODEL == "magi-2" and video.DURATIONS == tuple(range(4, 31))
+    assert video.DEFAULT_DURATION == 5
+
+
+def test_magi_renders_the_episode_size_and_the_others_a_resolution(monkeypatch, tmp_path):
+    from app.assets import video
+
+    frame = tmp_path / "frame.jpg"
+    frame.write_bytes(_jpeg(2752, 1536))
+    sent = []
+
+    def fake_post(tasks):
+        sent.extend(tasks)
+        if tasks[0]["taskType"] == "getResponse":
+            return {"data": [{"taskUUID": tasks[0]["taskUUID"], "videoBase64Data": base64.b64encode(b"mp4").decode(),
+                              "cost": 0.32}]}
+        return {"data": []}
+
+    monkeypatch.setattr(video, "_post", fake_post)
+    monkeypatch.setattr(video, "_POLL_SECONDS", 0)
+    monkeypatch.setattr(video.costs, "record", lambda *args, **kwargs: None)
+
+    video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=4, ratio="9:16")
+    task = sent[0]
+    assert task["model"] == "sandai:magi@2" and task["duration"] == 4
+    assert (task["width"], task["height"]) == (1080, 1920) and "resolution" not in task
+    sent.clear()
+    video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=5, model="minimax-h3-fast")
+    assert sent[0]["resolution"] == "768p" and "width" not in sent[0]
+
