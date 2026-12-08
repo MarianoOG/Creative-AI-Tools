@@ -172,7 +172,7 @@ def main() -> None:
         return
     asset = pick_asset(assets)
     st.title(asset['name'])
-    shape = "3:1 panorama" if asset['asset_type'] == 'location' else "landscape"
+    shape = {'location': "3:1 panorama", 'character': "3:1 sheet with a face close-up"}.get(asset['asset_type'], "landscape")
     st.caption(f"{asset['asset_type'].capitalize()} in **{world}** · {shape}, high quality")
     show_notice()
 

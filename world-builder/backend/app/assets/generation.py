@@ -3,10 +3,11 @@
 One model renders each image. Every model is reached with the one Runware key
 and the same ``imageInference`` task; only the fields a model takes differ.
 Files are written to the folder the caller passes (an asset-type folder, or a
-shot folder for final frames) as ``{uuid8}-{label}``, as JPEG. Characters and
-objects render at 2K and high quality; a location renders as one wide 3:1
-panorama of the whole place, which final frames crop into whatever angle a shot
-needs. Final frames render at 1K (the video models upscale them), the
+shot folder for final frames) as ``{uuid8}-{label}``, as JPEG. Assets render
+at 2K and high quality: objects landscape, characters as one wide 3:1 sheet
+(three full-body views and a close-up of the face), and a location as one wide
+3:1 panorama of the whole place, which final frames crop into whatever angle a
+shot needs. Final frames render at 1K (the video models upscale them), the
 GPT models at medium quality. Every render gets a new uuid, so nothing is ever
 overwritten. Runware reports what each task billed, so every logged cost is exact.
 """
@@ -99,9 +100,12 @@ QUALITY: dict[str, tuple[str, Optional[str]]] = {
     "frame": ("medium", "high"),
 }
 
-#: Characters and objects are always rendered like this; locations as a ``panorama``;
-#: final frames take their ratio from the episode.
+#: Objects are always rendered like this; characters and locations as a ``panorama``
+#: (see :data:`PANORAMIC_ASSETS`); final frames take their ratio from the episode.
 ASSET_ASPECT_RATIO = "landscape"
+#: Asset types rendered as a 3:1 ``panorama``: a location's whole place, and a character's
+#: sheet (three full-body views and a close-up of the face).
+PANORAMIC_ASSETS = ("character", "location")
 ASSET_QUALITY = "high"
 ASSET_RESOLUTION = "2K"
 #: Final frames only feed the video, which upscales them, so 1K is enough.

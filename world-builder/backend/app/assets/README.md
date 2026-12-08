@@ -10,7 +10,7 @@ only as a record: an episode saved with one falls back to the default model.
 
 | Type | What it renders | References are treated as |
 | --- | --- | --- |
-| `character` | Turnaround sheet: front, three-quarter, back on white | inspiration (uploads) |
+| `character` | One wide 3:1 turnaround sheet on white: front, three-quarter and back views, full body, then a close-up of the face on the right | inspiration (uploads) |
 | `object` | Turnaround sheet: front isometric and side views on white | inspiration (uploads) |
 | `location` | One wide 3:1 panorama of the empty place, no figures | inspiration (uploads) |
 | `final` | A shot's frame | the scene's assets as designs to reproduce faithfully |
@@ -217,7 +217,7 @@ second click never pays twice. Each image is rendered by one
   empty. New worlds can start from a preset (`STYLES` in `prompt_manager.py`).
   The `ligne_claire_lineart` preset, kept word for word, also swaps in line-only
   framing for locations and final frames.
-- **assets**: characters and objects landscape (16:9), locations a 3:1 panorama, always high quality. Several renders (regenerate all) run one after another; if one fails, the
+- **assets**: objects landscape (16:9), characters and locations 3:1 (21:9 with Nano Banana and FLUX 3 Image), always high quality. Several renders (regenerate all) run one after another; if one fails, the
   ones already made are kept and the failure comes back as a `warning`.
 - **final frames**: the shot endpoint, with `{"provider": "nano-banana"}` (any of the models)
   (the episode's last one when left out), renders the shot's finished, fully
