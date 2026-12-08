@@ -14,7 +14,7 @@ anything is generated. Saving the script never does.
   what is missing, never what it should be: the writer decides.
 
 The model is ``TEXT_MODEL`` (pinned, so the yes/no cut-off keeps meaning the same
-thing), with the ``JEV_API_KEY`` key. Nothing here writes files.
+thing), with the ``JEV_API_KEY`` key (or none, where a proxy adds it). Nothing here writes files.
 """
 
 from __future__ import annotations
@@ -56,11 +56,12 @@ def _post(request: Dict) -> Dict[str, Any]:
     """One System One call. Returns ``answers``; raises if the call fails."""
     import httpx
 
-    key = os.environ.get("JEV_API_KEY")
-    if not key:
-        raise RuntimeError("JEV_API_KEY is not set (see backend/.env)")
+    # Where a proxy adds the key on its own (a cloud session), any placeholder will do.
+    key = os.environ.get("JEV_API_KEY") or "proxy-injected"
     response = httpx.post(TYPESAFE_URL, json={"model": TEXT_MODEL, **request},
                           headers={"Authorization": f"Bearer {key}"}, timeout=60)
+    if response.status_code in (401, 403):
+        raise RuntimeError(f"Jev refused the key ({response.status_code}): check JEV_API_KEY (see backend/.env)")
     if response.status_code != 200:
         raise RuntimeError(f"Jev answered {response.status_code}: {response.text[:200]}")
     return response.json()["answers"]

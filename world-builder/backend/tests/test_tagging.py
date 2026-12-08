@@ -65,11 +65,16 @@ def test_a_still_scene_asks_each_shot_and_skips_hand_tagged_shots(monkeypatch):
     assert "characters_0_variation" in shot_questions and "characters_1_variation" not in shot_questions
 
 
-def test_no_key_fails_clearly(monkeypatch):
-    monkeypatch.delenv("JEV_API_KEY", raising=False)
+def test_a_refused_key_says_which_key(monkeypatch):
+    import httpx
+
+    class Refused:
+        status_code, text = 401, "unauthorized"
+
+    monkeypatch.setattr(httpx, "post", lambda *args, **kwargs: Refused())
     try:
         tagging._post({"state": "x", "questions": {}})
     except RuntimeError as exc:
         assert "JEV_API_KEY" in str(exc)
     else:
-        raise AssertionError("expected an error")
+        raise AssertionError("a refused key must raise")
