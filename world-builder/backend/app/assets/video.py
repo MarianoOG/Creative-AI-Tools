@@ -52,9 +52,16 @@ VIDEO_MODELS: Dict[str, Dict[str, Any]] = {
     },
 }
 DEFAULT_VIDEO_MODEL = "magi-2"
-#: Clip lengths a shot can have (every length some model renders); a shot starts at 5 s.
-DURATIONS = tuple(sorted({seconds for model in VIDEO_MODELS.values() for seconds in model["durations"]}))
+#: Lengths a shot can have in the script: any whole second up to the longest clip any model renders. A model
+#: renders the shortest length it has that fits (:func:`render_seconds`); the editor trims the clip to the shot.
+DURATIONS = tuple(range(1, max(max(model["durations"]) for model in VIDEO_MODELS.values()) + 1))
 DEFAULT_DURATION = 5
+
+
+def render_seconds(duration: int, model: str) -> Optional[int]:
+    """How long a clip ``model`` renders for a shot of ``duration`` seconds: the shortest length it has that is at
+    least that long. ``None`` when the shot is longer than any it has."""
+    return next((seconds for seconds in VIDEO_MODELS[model]["durations"] if seconds >= duration), None)
 
 #: The frame is sent at about the output size: a 2K still would only add upload time. Models
 #: with ``sizes`` get it fitted to the video's size instead.

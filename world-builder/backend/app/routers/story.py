@@ -13,6 +13,7 @@ from app.assets.generation import (
     ASPECT_RATIOS, FINAL_PROVIDERS, FINAL_QUALITY, FINAL_RESOLUTION, generate_image,
 )
 from app.assets.prompt_manager import ASSET_DIRS
+from app.assets.story import SHOT_TYPES
 from app.assets.worlds import read_style, read_world
 from app.routers.common import call, check_world, provider_errors, rendering
 
@@ -41,6 +42,8 @@ class ShotEdit(BaseModel):
     end_on_next: Optional[bool] = None
     characters: Optional[List[str]] = None
     objects: Optional[List[str]] = None
+    #: ``animation``, ``graphics`` or ``footage`` (a key of ``story.SHOT_TYPES``).
+    type: Optional[str] = None
 
 
 class SceneEdit(BaseModel):
@@ -130,10 +133,18 @@ def patch_settings(world: str, episode: str, body: Settings) -> Dict:
 
 @router.patch("/{episode}/shots/{shot}")
 def patch_shot(world: str, episode: str, shot: str, body: ShotEdit) -> Dict:
-    """A shot's clip length, tags (set by hand from then on) or "end on the next shot's frame"."""
+    """A shot's length, tags (set by hand from then on), type or "end on the next shot's frame"."""
     check_world(world)
     return call(story.set_shot, world, episode, shot, duration=body.duration, end_on_next=body.end_on_next,
-                characters=body.characters, objects=body.objects)
+                characters=body.characters, objects=body.objects, shot_type=body.type)
+
+
+@router.post("/{episode}/cards")
+def post_cards(world: str, episode: str) -> Dict:
+    """Draw the card of every insert (motion graphics or footage shot) that has none or an out-of-date one. Local
+    and free: a black image at the episode's frame size, with the shot's number, type, length and text."""
+    check_world(world)
+    return call(story.render_cards, world, episode)
 
 
 @router.patch("/{episode}/scenes/{scene}")
@@ -225,6 +236,13 @@ def _shot(world: str, episode: str, shot: str) -> tuple[Dict, Dict, Dict, Option
     return view, scene_data, shot_data, following
 
 
+def _not_insert(shot_data: Dict) -> None:
+    """Refuse to render an insert: it is made elsewhere, and its card stands in for it."""
+    if shot_data["insert"]:
+        raise HTTPException(422, f"This shot is an insert ({SHOT_TYPES[shot_data['type']].lower()}): nothing is "
+                            "generated for it. Make it an animation shot to generate it.")
+
+
 @router.post("/{episode}/shots/{shot}/generate")
 def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame] = None) -> Dict:
     """Render a shot's final frame, replacing the one it had (whose file stays on disk).
@@ -238,6 +256,7 @@ def generate_shot(world: str, episode: str, shot: str, body: Optional[FinalFrame
     body = body or FinalFrame()
     check_world(world)
     view, scene_data, shot_data, _ = _shot(world, episode, shot)
+    _not_insert(shot_data)
     if not (scene_data["heading"] + scene_data["summary"] + shot_data["action"]).strip():
         raise HTTPException(422, "Describe the shot (or the scene) before generating it.")
     description = story.frame_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
@@ -281,13 +300,14 @@ def generate_shot_video(world: str, episode: str, shot: str, body: Optional[Shot
     """
     check_world(world)
     view, scene_data, shot_data, following = _shot(world, episode, shot)
+    _not_insert(shot_data)
     model = (body.model if body else None) or view["video_model"]
     if model not in video.VIDEO_MODELS:
         raise HTTPException(422, f"the video model must be one of {list(video.VIDEO_MODELS)}")
-    if shot_data["duration"] not in video.VIDEO_MODELS[model]["durations"]:
-        raise HTTPException(422, f"{video.VIDEO_MODELS[model]['name']} renders clips of "
-                            f"{', '.join(map(str, video.VIDEO_MODELS[model]['durations']))} seconds, not "
-                            f"{shot_data['duration']} - change the shot's length or pick another model.")
+    seconds = video.render_seconds(shot_data["duration"], model)
+    if seconds is None:
+        raise HTTPException(422, f"{video.VIDEO_MODELS[model]['name']} renders clips of at most "
+                            f"{max(video.VIDEO_MODELS[model]['durations'])} seconds - shorten the shot or pick another model.")
     if not shot_data["final_path"]:
         raise HTTPException(422, "This shot has no final frame yet - generate it on the Storyboard first.")
     description = story.shot_description(scene_data, shot_data, _cast(world, scene_data, shot_data))
@@ -301,7 +321,7 @@ def generate_shot_video(world: str, episode: str, shot: str, body: Optional[Shot
     with rendering([(world, episode, shot, "video")], "This shot's video"), provider_errors("runware"):
         path = video.generate_video(
             world, f"{shot}-video", description, style, directory / shot_data["final"], story.shots_dir(world, episode),
-            duration=shot_data["duration"], end_frame=end_frame, model=model,
+            duration=seconds, end_frame=end_frame, model=model,
             ratio=ASPECT_RATIOS[view["aspect_ratio"]],
         )
     return story.set_shot_file(world, episode, shot, "video", path, video_model=model)

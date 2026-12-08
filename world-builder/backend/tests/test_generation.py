@@ -109,7 +109,9 @@ def test_each_video_model_refuses_lengths_it_cannot_render(tmp_path):
         video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=7, model="minimax-h3-fast")
     with pytest.raises(ValueError, match="not 31"):
         video.generate_video("w", "s-video", "A shot.", "flat", frame, tmp_path, duration=31, model="magi-2")
-    assert video.DEFAULT_VIDEO_MODEL == "magi-2" and video.DURATIONS == tuple(range(4, 31))
+    # A shot can be any length up to the longest clip; MAGI-2 renders 4 s for a shorter one.
+    assert video.DEFAULT_VIDEO_MODEL == "magi-2" and video.DURATIONS == tuple(range(1, 31))
+    assert video.render_seconds(1, "magi-2") == 4
     assert video.DEFAULT_DURATION == 5
 
 
