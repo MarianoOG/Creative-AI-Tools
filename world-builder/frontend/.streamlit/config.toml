@@ -34,10 +34,12 @@ linkUnderline = true
 # always draws their text in white.
 primaryColor = "#3b82f6"              # key (blue-500)
 
-# Blue for state and links, amber for the one action: st.info / st.warning and :blue[] / :orange[]
+# Blue for state and links (st.info, :blue[]). Amber is only the page's one main
+# action (the primary button, styled in app.py), so nothing else may be orange:
+# warnings and :orange[] fall back to grey and rely on their icon.
 blueColor = "#3b82f6"                 # key (blue-500)
-orangeColor = "#f59e0b"               # counter (amber-500)
-yellowColor = "#f59e0b"
+orangeColor = "#8e8e96"               # foreground-muted (grey-500), not amber
+yellowColor = "#8e8e96"
 
 # Code blocks sit one step up from the surface
 codeBackgroundColor = "#202023"       # surface-raised (grey-800)

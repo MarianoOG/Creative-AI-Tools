@@ -26,7 +26,7 @@ Export clips (sidebar) zips every video, named in order, with ``clips.csv``
 
 from __future__ import annotations
 
-from typing import Dict, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import streamlit as st
 
@@ -43,7 +43,7 @@ from shared.worlds import render_world_switcher
 REFERENCE_COLUMNS = 5
 
 KIND_BADGES = {'character': ":blue-badge[character]", 'location': ":green-badge[location]",
-               'object': ":orange-badge[object]", 'keyframe': ":violet-badge[key frame]"}
+               'object': ":gray-badge[object]", 'keyframe': ":violet-badge[key frame]"}
 
 
 def money(usd: float) -> str:
@@ -90,9 +90,25 @@ def set_keyframe(world: str, piece: str, shot_id: str, value: bool) -> None:
         st.session_state.notice = ('error', f"Could not change the key frame: {exc}")
 
 
-def render_clip(world: str, piece: str, clip: Dict, shots: Dict, options: Dict, busy: Dict[str, Dict]) -> None:
+def next_step(clips: List[Dict], max_references: int, busy: Dict[str, Dict]) -> Optional[Tuple[str, str]]:
+    """The page's one main action, as (clip id, ``check`` or ``generate``): the first clip that still needs
+    a check, or else the first checked one whose video is missing or out of date. None when nothing waits."""
+    for clip in clips:
+        if not clip['shot_count'] or busy.get(clip['id']):
+            continue
+        if clip['check'] is None:
+            return clip['id'], "check"
+        if (not clip['video_path'] or clip['video_stale']) and len(clip['references']) <= max_references:
+            return clip['id'], "generate"
+    return None
+
+
+def render_clip(world: str, piece: str, clip: Dict, shots: Dict, options: Dict, busy: Dict[str, Dict],
+                lead: str = "") -> None:
     """One clip as a card. Check and Generate run right under their buttons, so their progress shows there.
-    ``busy`` is what is rendering for this piece now, by kind (``video``, ``check``)."""
+    ``busy`` is what is rendering for this piece now, by kind (``video``, ``check``). ``lead`` names the
+    button that is the page's main action (``check`` or ``generate``), if it is in this clip: only that one
+    takes the accent."""
     video = options['video']
     with st.container(border=True):
         title_col, length_col = st.columns([4, 1], vertical_alignment='bottom')
@@ -121,7 +137,7 @@ def render_clip(world: str, piece: str, clip: Dict, shots: Dict, options: Dict, 
         with check_col:
             current = clip['check'] is not None
             if st.button("Check again" if current else "Check", icon=":material/fact_check:",
-                         key=f"check_{clip['id']}", type="secondary" if current else "primary", width='stretch',
+                         key=f"check_{clip['id']}", type="primary" if lead == "check" else "secondary", width='stretch',
                          disabled=not clip['shot_count'],
                          help="Jev tags the shots and says what the text does not say yet; Gemini lists missing "
                               "assets and what to build elsewhere. A few seconds, nearly free."):
@@ -132,7 +148,7 @@ def render_clip(world: str, piece: str, clip: Dict, shots: Dict, options: Dict, 
                 st.info(f"Rendering · started {busy['video']['seconds'] // 60} min {busy['video']['seconds'] % 60:02} s "
                         "ago. This page reloads when it is done.", icon=":material/progress_activity:")
             elif st.button(f"{label} · {money(clip['price'])}", icon=":material/auto_awesome:",
-                         key=f"generate_{clip['id']}", type="primary" if current else "secondary",
+                         key=f"generate_{clip['id']}", type="primary" if lead == "generate" else "secondary",
                          width='stretch', disabled=not current or too_many or not clip['shot_count'],
                          help="Check the clip first." if not current else
                          f"At most {video['max_references']} references." if too_many else
@@ -207,8 +223,10 @@ def main() -> None:
     for render in active_renders(world, piece):
         _, kind, unit = render_key(render)
         busy.setdefault(unit, {})[kind] = render
+    lead = next_step(clips, options['video']['max_references'], busy)
     for clip in clips:
-        render_clip(world, piece, clip, shots, options, busy.get(clip['id'], {}))
+        render_clip(world, piece, clip, shots, options, busy.get(clip['id'], {}),
+                    lead[1] if lead and lead[0] == clip['id'] else "")
 
 
 main()

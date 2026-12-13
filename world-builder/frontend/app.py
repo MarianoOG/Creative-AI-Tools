@@ -12,7 +12,8 @@ init_session_state()
 
 # What .streamlit/config.toml cannot set (the project's design system). Blue marks
 # what is chosen (the current page, the selected tab, the picked view); amber marks
-# the one action that matters (Streamlit's primary button: New, Generate, Save).
+# the page's one main action (Streamlit's primary button, one per page: New, Generate,
+# Save, or on the Video page the next clip's Check or Generate).
 # Streamlit always draws primary-button text in white, so the amber `accent` fill
 # with its dark `on-accent` label is set here.
 st.html(
