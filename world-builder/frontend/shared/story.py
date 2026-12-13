@@ -249,7 +249,7 @@ def render_check(check: Optional[Dict], checks: List[str], kinds: Dict[str, str]
     else:
         if assets['missing_assets']:
             st.markdown("**Missing assets**  \n" + "  \n".join(
-                f"- :orange-badge[{item['type']}] **{md(item['name'])}**: {md(item['description'])}"
+                f"- :gray-badge[{item['type']}] **{md(item['name'])}**: {md(item['description'])}"
                 for item in assets['missing_assets']))
         if assets['build_elsewhere']:
             st.markdown("**Build elsewhere**  \n" + "  \n".join(

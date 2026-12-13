@@ -114,7 +114,7 @@ def render_scene(world: str, piece: str, view: Dict, scene: Dict, names: Dict, o
             if ("check", scene['id']) in busy:
                 st.info("Checking this scene...", icon=":material/progress_activity:")
             elif st.button("Check again" if current else "Check scene", icon=":material/fact_check:",
-                         key=f"check_{scene['id']}", type="secondary" if current else "primary",
+                         key=f"check_{scene['id']}", type="secondary",
                          help="Before drawing: Jev tags the scene and says what each shot leaves out; Gemini lists "
                               "missing assets and what to make elsewhere. It only adds tags."):
                 run_check(world, piece, "scenes", scene['id'], f"scene {scene['number']}")
@@ -167,7 +167,7 @@ def render_unknown_tags(world: str, piece: str, view: Dict) -> None:
         return
     with st.container(border=True):
         head_col, all_col = st.columns([4, 1], vertical_alignment='center')
-        head_col.markdown(f":orange[:material/label_off:] **{plural(len(tags), 'tag')} not in this world.** Create "
+        head_col.markdown(f":red[:material/label_off:] **{plural(len(tags), 'tag')} not in this world.** Create "
                           "the asset on the World page, or remove the tag.")
         all_col.button("Remove all", key=f"untag_all_{piece}", width='stretch',
                        on_click=remove_tags, args=(world, piece, view, tags))

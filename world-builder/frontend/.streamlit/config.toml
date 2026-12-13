@@ -25,18 +25,21 @@ showWidgetBorder = true
 
 # Text
 textColor = "#ededee"                 # foreground (grey-100)
-linkColor = "#3b82f6"                 # link (key, blue-500)
+linkColor = "#60a5fa"                 # link (blue-400)
 linkUnderline = true
 
-# Checkboxes, radios, sliders and secondary-button hovers. Primary buttons get
-# the near-white `primary` fill from the styles in app.py, because Streamlit
+# Blue is the primary colour: what is chosen. Checkboxes, radios, toggles,
+# sliders, progress and secondary-button hovers take the key. Primary buttons
+# get the amber `accent` fill from the styles in app.py, because Streamlit
 # always draws their text in white.
-primaryColor = "#67676f"              # border-strong (grey-600)
+primaryColor = "#3b82f6"              # key (blue-500)
 
-# Blue and amber only as functional light: links, st.info / st.warning and :blue[] / :orange[]
+# Blue for state and links (st.info, :blue[]). Amber is only the page's one main
+# action (the primary button, styled in app.py), so nothing else may be orange:
+# warnings and :orange[] fall back to grey and rely on their icon.
 blueColor = "#3b82f6"                 # key (blue-500)
-orangeColor = "#f59e0b"               # counter (amber-500)
-yellowColor = "#f59e0b"
+orangeColor = "#8e8e96"               # foreground-muted (grey-500), not amber
+yellowColor = "#8e8e96"
 
 # Code blocks sit one step up from the surface
 codeBackgroundColor = "#202023"       # surface-raised (grey-800)
