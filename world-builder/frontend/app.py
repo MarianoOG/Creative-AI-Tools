@@ -10,48 +10,68 @@ from shared.state import init_session_state
 st.set_page_config(page_title="World Builder", page_icon=":material/public:", layout="wide")
 init_session_state()
 
-# What .streamlit/config.toml cannot set (the project's design system). Streamlit
-# always draws primary-button text in white, so the near-white `primary` fill
-# with its dark `on-primary` label, and the selected tab, are styled here.
+# What .streamlit/config.toml cannot set (the project's design system). Blue marks
+# what is chosen (the current page, the selected tab, the picked view); amber marks
+# the one action that matters (Streamlit's primary button: New, Generate, Save).
+# Streamlit always draws primary-button text in white, so the amber `accent` fill
+# with its dark `on-accent` label is set here.
 st.html(
     """
     <style>
     [data-testid="stBaseButton-primary"]:not(:disabled),
-    [data-testid="stBaseButton-primaryFormSubmit"]:not(:disabled) {
-        background-color: #ededee;   /* primary (grey-100) */
-        border-color: #ededee;
-        color: #0e0e10;              /* on-primary (grey-950) */
+    [data-testid="stBaseButton-primaryFormSubmit"]:not(:disabled),
+    [data-testid="stPopoverButton"][kind="primary"]:not(:disabled) {
+        background-color: #f59e0b;   /* accent (amber-500) */
+        border-color: #f59e0b;
+        color: #0e0e10;              /* on-accent (grey-950) */
         transition: box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+    [data-testid="stPopoverButton"][kind="primary"]:not(:disabled) * {
+        color: #0e0e10;
     }
     [data-testid="stBaseButton-primary"]:not(:disabled):hover,
     [data-testid="stBaseButton-primaryFormSubmit"]:not(:disabled):hover,
     [data-testid="stBaseButton-primary"]:not(:disabled):active,
-    [data-testid="stBaseButton-primaryFormSubmit"]:not(:disabled):active {
-        background-color: #ededee;
-        border-color: #ededee;
+    [data-testid="stBaseButton-primaryFormSubmit"]:not(:disabled):active,
+    [data-testid="stPopoverButton"][kind="primary"]:not(:disabled):hover {
+        background-color: #f59e0b;
+        border-color: #f59e0b;
         color: #0e0e10;
-        /* catch: the key light from the top-left, the counter from the bottom-right */
-        box-shadow: -10px -10px 28px -12px rgba(59, 130, 246, 0.55),
-                    10px 10px 28px -12px rgba(245, 158, 11, 0.4);
+        /* catch-accent: amber below, a touch of the key from the top-left */
+        box-shadow: 0 10px 28px -12px rgba(245, 158, 11, 0.7),
+                    -10px -10px 28px -14px rgba(59, 130, 246, 0.45);
     }
     [data-testid="stBaseButton-primary"]:focus-visible,
-    [data-testid="stBaseButton-primaryFormSubmit"]:focus-visible {
+    [data-testid="stBaseButton-primaryFormSubmit"]:focus-visible,
+    [data-testid="stPopoverButton"][kind="primary"]:focus-visible {
         box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.3);   /* focus (ring, blue-400) */
     }
-    /* The selected tab reads brightest, with a foreground underline */
+    /* The selected tab takes the key: on-selected label and a key underline */
     button[role="tab"][aria-selected="true"],
     button[role="tab"][aria-selected="true"] p {
-        color: #ededee;
+        color: #60a5fa;              /* on-selected (blue-400) */
     }
     [data-baseweb="tab-highlight"] {
-        background-color: #ededee;
+        background-color: #3b82f6;   /* key (blue-500) */
     }
-    /* The picked option of a view picker reads brightest, like the selected tab */
+    /* The picked option of a view picker (and pills) is chosen: selected ground, blue label and edge */
     [data-testid="stBaseButton-segmented_controlActive"],
-    [data-testid="stBaseButton-segmented_controlActive"] p {
-        background-color: #ededee;
-        border-color: #ededee;
-        color: #0e0e10;
+    [data-testid="stBaseButton-pillsActive"] {
+        background-color: rgba(59, 130, 246, 0.14);   /* selected */
+        border-color: rgba(96, 165, 250, 0.55);       /* selected-border */
+        color: #60a5fa;                                /* on-selected */
+    }
+    [data-testid="stBaseButton-segmented_controlActive"] p,
+    [data-testid="stBaseButton-pillsActive"] p {
+        color: #60a5fa;
+    }
+    /* The current page in the sidebar navigation, chosen the same way */
+    [data-testid="stSidebarNavLink"][aria-current="page"] {
+        background-color: rgba(59, 130, 246, 0.14);
+        box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.55);
+    }
+    [data-testid="stSidebarNavLink"][aria-current="page"] span {
+        color: #60a5fa;
     }
     /* A piece card's synopsis: at most three lines, and always three lines tall so cards line up */
     .synopsis {
