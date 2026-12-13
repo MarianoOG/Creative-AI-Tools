@@ -55,6 +55,26 @@ st.html(
     [data-baseweb="tab-highlight"] {
         background-color: #3b82f6;   /* key (blue-500) */
     }
+    /* A view picker is the design system's SegmentedControl: a dark well with a border-strong
+       edge at radius-sm (8px), its segments apart inside it at 5px, instead of Streamlit's joined bar */
+    [data-baseweb="button-group"][role="radiogroup"] {
+        display: inline-flex;
+        gap: 3px;
+        padding: 3px;
+        width: auto;
+        background-color: #0e0e10;   /* background (grey-950) */
+        border: 1px solid #67676f;   /* border-strong (grey-600) */
+        border-radius: 8px;          /* radius-sm */
+    }
+    [data-baseweb="button-group"][role="radiogroup"] > button {
+        margin: 0;
+        min-height: 34px;
+        border-radius: 5px;
+    }
+    [data-baseweb="button-group"][role="radiogroup"] > button:not([kind$="Active"]) {
+        background-color: transparent;
+        border-color: transparent;
+    }
     /* The picked option of a view picker (and pills) is chosen: selected ground, blue label and edge */
     [data-testid="stBaseButton-segmented_controlActive"],
     [data-testid="stBaseButton-pillsActive"] {
