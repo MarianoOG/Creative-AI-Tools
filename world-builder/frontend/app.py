@@ -16,6 +16,10 @@ init_session_state()
 # Save, or on the Video page the next clip's Check or Generate).
 # Streamlit always draws primary-button text in white, so the amber `accent` fill
 # with its dark `on-accent` label is set here.
+# Motion is the design system's Settle (duration-move 240ms, ease-settle): buttons give
+# when pressed, the current page lands and settles, and a new view fades in
+# (shared.ui.view_body). The view picker and pills switch instantly: Streamlit redraws
+# them on every rerun, so a motion on them would replay for no reason.
 st.html(
     """
     <style>
@@ -25,7 +29,6 @@ st.html(
         background-color: #f59e0b;   /* accent (amber-500) */
         border-color: #f59e0b;
         color: #0e0e10;              /* on-accent (grey-950) */
-        transition: box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
     }
     [data-testid="stPopoverButton"][kind="primary"]:not(:disabled) * {
         color: #0e0e10;
@@ -45,8 +48,37 @@ st.html(
     [data-testid="stBaseButton-primary"]:focus-visible,
     [data-testid="stBaseButton-primaryFormSubmit"]:focus-visible,
     [data-testid="stPopoverButton"][kind="primary"]:focus-visible {
-        box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.3);   /* focus (ring, blue-400) */
+        outline: 2px solid #60a5fa;  /* ring (blue-400), 2px out, like every button */
+        outline-offset: 2px;
+        box-shadow: none;
     }
+    /* Settle: every button gives to 97% while pressed and springs back on release */
+    [data-testid="stBaseButton-primary"],
+    [data-testid="stBaseButton-primaryFormSubmit"],
+    [data-testid="stBaseButton-secondary"],
+    [data-testid="stBaseButton-secondaryFormSubmit"],
+    [data-testid="stBaseButton-tertiary"],
+    [data-testid="stPopoverButton"] {
+        transition: background-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+                    border-color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+                    color 200ms cubic-bezier(0.16, 1, 0.3, 1),
+                    box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1),
+                    transform 240ms cubic-bezier(0.34, 1.3, 0.64, 1);   /* duration-move, ease-settle */
+    }
+    [data-testid="stBaseButton-primary"]:active:not(:disabled),
+    [data-testid="stBaseButton-primaryFormSubmit"]:active:not(:disabled),
+    [data-testid="stBaseButton-secondary"]:active:not(:disabled),
+    [data-testid="stBaseButton-secondaryFormSubmit"]:active:not(:disabled),
+    [data-testid="stBaseButton-tertiary"]:active:not(:disabled),
+    [data-testid="stPopoverButton"]:active:not(:disabled) {
+        transform: scale(0.97);
+        transition-duration: 80ms;
+    }
+    /* Fade: a view's content (shared.ui.view_body) fades up 4px when the view changes */
+    [class*="__fade_a"] { animation: og-fade-a 240ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+    [class*="__fade_b"] { animation: og-fade-b 240ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+    @keyframes og-fade-a { from { opacity: 0; transform: translateY(4px); } }
+    @keyframes og-fade-b { from { opacity: 0; transform: translateY(4px); } }
     /* The selected tab takes the key: on-selected label and a key underline */
     button[role="tab"][aria-selected="true"],
     button[role="tab"][aria-selected="true"] p {
@@ -90,7 +122,9 @@ st.html(
     [data-testid="stSidebarNavLink"][aria-current="page"] {
         background-color: rgba(59, 130, 246, 0.14);
         box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.55);
+        animation: og-settle-row 240ms cubic-bezier(0.34, 1.3, 0.64, 1);   /* Settle: lands from 97% */
     }
+    @keyframes og-settle-row { from { transform: scale(0.97); } }
     [data-testid="stSidebarNavLink"][aria-current="page"] span {
         color: #60a5fa;
     }
@@ -137,6 +171,10 @@ st.html(
     }
     .st-key-world_actions button p {
         white-space: nowrap;
+    }
+    @media (prefers-reduced-motion: reduce) {
+        [class*="st-key-view_"], [data-testid="stSidebarNavLink"] { animation: none !important; }
+        [data-testid^="stBaseButton"], [data-testid="stPopoverButton"] { transition: none !important; transform: none !important; }
     }
     </style>
     """

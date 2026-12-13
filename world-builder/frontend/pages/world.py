@@ -17,7 +17,7 @@ from PIL import Image
 import api
 from shared.state import notify, show_notice
 from shared.story import render_activity
-from shared.ui import grid, open_asset, open_script, plural, show_errors, top_bar, usage_line, view_picker
+from shared.ui import grid, open_asset, open_script, plural, show_errors, top_bar, usage_line, view_body, view_picker
 from shared.worlds import render_world_switcher
 
 ASSET_TABS = {'character': "Characters", 'location': "Locations", 'object': "Objects"}
@@ -189,10 +189,11 @@ def main() -> None:
     show_notice()
     render_activity(world)
 
-    if view == "Pieces":
-        render_pieces(world)
-    else:
-        render_assets(world, next(key for key, name in ASSET_TABS.items() if name == view))
+    with view_body('world_tab', view):
+        if view == "Pieces":
+            render_pieces(world)
+        else:
+            render_assets(world, next(key for key, name in ASSET_TABS.items() if name == view))
 
 
 main()

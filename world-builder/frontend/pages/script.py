@@ -30,7 +30,7 @@ import streamlit as st
 import api
 from shared.state import notify, show_notice
 from shared.story import excerpt, pick_piece, piece_url
-from shared.ui import plural, top_bar, view_picker
+from shared.ui import plural, top_bar, view_body, view_picker
 from shared.worlds import render_world_switcher
 
 EDITOR_HEIGHT = 640
@@ -318,10 +318,11 @@ def main() -> None:
     render_bar(world, piece, view, text, preview)
     show_notice()
     render_notices(view)
-    if st.session_state.script_view == "Preview":
-        render_preview(preview['elements'], text != view['text'])
-    else:
-        render_write(world, piece, view)
+    with view_body('script_view', st.session_state.script_view):
+        if st.session_state.script_view == "Preview":
+            render_preview(preview['elements'], text != view['text'])
+        else:
+            render_write(world, piece, view)
 
 
 main()
