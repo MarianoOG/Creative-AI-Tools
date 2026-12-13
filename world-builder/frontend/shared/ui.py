@@ -1,8 +1,9 @@
-"""Small UI pieces every page uses: the top bar and its view picker, error display, the image grid,
-navigation and plurals."""
+"""Small UI pieces every page uses: the top bar and its view picker, the body of a view, error display,
+the image grid, navigation and plurals."""
 
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from typing import Dict, Iterator, Sequence, Tuple, TypeVar
 
@@ -42,6 +43,20 @@ def view_picker(views: Dict[str, str], state_key: str, container=st) -> str:
     container.segmented_control("View", list(views), format_func=lambda name: f"{views[name]} {name}",
                                 key=widget_key, on_change=keep, label_visibility='collapsed')
     return st.session_state[state_key]
+
+
+@contextmanager
+def view_body(state_key: str, view: str) -> Iterator[None]:
+    """The content of the picked ``view``, which fades in (styled in ``app.py``) when the view changes, and
+    only then. Streamlit keeps the same element across reruns, so a change of view flips its key between
+    two names whose animations are the same: a new animation name is what makes the browser play it again."""
+    shown, flip = f"{state_key}_shown", f"{state_key}_fade"
+    if st.session_state.get(shown) != view:
+        st.session_state[shown] = view
+        st.session_state[flip] = 'b' if st.session_state.get(flip) == 'a' else 'a'
+    slug = re.sub(r'[^A-Za-z0-9]+', '_', f"{state_key}_{view}").strip('_')
+    with st.container(key=f"view_{slug}__fade_{st.session_state[flip]}"):
+        yield
 
 
 @contextmanager
