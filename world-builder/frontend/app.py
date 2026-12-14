@@ -11,15 +11,15 @@ st.set_page_config(page_title="World Builder", page_icon=":material/public:", la
 init_session_state()
 
 # What .streamlit/config.toml cannot set (the project's design system). Blue marks
-# what is chosen (the current page, the selected tab, the picked view); amber marks
+# what is chosen (the current page, the picked view); amber marks
 # the page's one main action (Streamlit's primary button, one per page: New, Generate,
 # Save, or on the Video page the next clip's Check or Generate).
 # Streamlit always draws primary-button text in white, so the amber `accent` fill
 # with its dark `on-accent` label is set here.
 # Motion is the design system's Settle (duration-move 240ms, ease-settle): buttons give
 # when pressed, the current page lands and settles, and a new view fades in
-# (shared.ui.view_body). The view picker and pills switch instantly: Streamlit redraws
-# them on every rerun, so a motion on them would replay for no reason.
+# (shared.ui.view_body). The view picker switches instantly: Streamlit redraws it on
+# every rerun, so a motion on it would replay for no reason.
 st.html(
     """
     <style>
@@ -79,44 +79,43 @@ st.html(
     [class*="__fade_b"] { animation: og-fade-b 240ms cubic-bezier(0.16, 1, 0.3, 1) both; }
     @keyframes og-fade-a { from { opacity: 0; transform: translateY(4px); } }
     @keyframes og-fade-b { from { opacity: 0; transform: translateY(4px); } }
-    /* The selected tab takes the key: on-selected label and a key underline */
-    button[role="tab"][aria-selected="true"],
-    button[role="tab"][aria-selected="true"] p {
-        color: #61b0fe;              /* on-selected (blue-400) */
-    }
-    [data-baseweb="tab-highlight"] {
-        background-color: #0095ff;   /* key (blue-500) */
-    }
-    /* A view picker is the design system's SegmentedControl: a dark well with a border-strong
-       edge at radius-sm (8px), its segments apart inside it at 5px, instead of Streamlit's joined bar */
+    /* A segmented control (a page's view picker, Video or Still in New piece) is the design
+       system's underlined tabs: no well and no box, the labels apart on the ground in
+       foreground-muted until hovered; the chosen one is on-selected at 600 over a 2px key underline. */
     [data-baseweb="button-group"][role="radiogroup"] {
-        display: inline-flex;
-        gap: 3px;
-        padding: 3px;
+        gap: 24px;                   /* space-6 */
         width: auto;
-        background-color: #0e0e10;   /* background (grey-950) */
-        border: 1px solid #67676f;   /* border-strong (grey-600) */
-        border-radius: 8px;          /* radius-sm */
     }
-    [data-baseweb="button-group"][role="radiogroup"] > button {
+    [data-baseweb="button-group"][role="radiogroup"] > button,
+    [data-baseweb="button-group"][role="radiogroup"] > button:hover {
+        min-height: 36px;
         margin: 0;
-        min-height: 34px;
-        border-radius: 5px;
-    }
-    [data-baseweb="button-group"][role="radiogroup"] > button:not([kind$="Active"]) {
+        padding: 0;
         background-color: transparent;
-        border-color: transparent;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
     }
-    /* The picked option of a view picker (and pills) is chosen: selected ground, blue label and edge */
-    [data-testid="stBaseButton-segmented_controlActive"],
-    [data-testid="stBaseButton-pillsActive"] {
-        background-color: rgba(0, 149, 255, 0.14);   /* selected */
-        border-color: rgba(97, 176, 254, 0.55);       /* selected-border */
-        color: #61b0fe;                                /* on-selected */
+    [data-baseweb="button-group"][role="radiogroup"] > button,
+    [data-baseweb="button-group"][role="radiogroup"] > button * {
+        color: #8e8e96;              /* foreground-muted (grey-500) */
     }
-    [data-testid="stBaseButton-segmented_controlActive"] p,
-    [data-testid="stBaseButton-pillsActive"] p {
-        color: #61b0fe;
+    [data-baseweb="button-group"][role="radiogroup"] > button:hover,
+    [data-baseweb="button-group"][role="radiogroup"] > button:hover * {
+        color: #ededee;              /* foreground (grey-100) */
+    }
+    [data-baseweb="button-group"][role="radiogroup"] > button[data-testid="stBaseButton-segmented_controlActive"],
+    [data-baseweb="button-group"][role="radiogroup"] > button[data-testid="stBaseButton-segmented_controlActive"]:hover {
+        box-shadow: inset 0 -2px 0 #0095ff;   /* the key underline */
+    }
+    [data-baseweb="button-group"][role="radiogroup"] > button[data-testid="stBaseButton-segmented_controlActive"],
+    [data-baseweb="button-group"][role="radiogroup"] > button[data-testid="stBaseButton-segmented_controlActive"] * {
+        color: #61b0fe;              /* on-selected (blue-400) */
+        font-weight: 600;
+    }
+    [data-baseweb="button-group"][role="radiogroup"] > button:focus-visible {
+        outline: 2px solid #61b0fe;  /* ring */
+        outline-offset: 2px;
     }
     /* A picked tag (multiselect) keeps Streamlit's key fill; white on it is 3.1:1, so its
        label and remove icon take the dark on-accent (grey-950), 6.2:1 */
