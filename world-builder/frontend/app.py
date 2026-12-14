@@ -118,6 +118,46 @@ st.html(
     [data-testid="stBaseButton-pillsActive"] p {
         color: #61b0fe;
     }
+    /* A page's view picker (shared.ui.view_picker, in the top bar) is the design system's tabs
+       instead: no well and no box, the labels apart on the ground, foreground-muted until hovered;
+       the chosen one is on-selected at 600 over a 2px key underline. Other pickers keep the well. */
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] {
+        gap: 24px;                   /* space-6 */
+        padding: 0;
+        background-color: transparent;
+        border: 0;
+        border-radius: 0;
+    }
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button,
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button:hover {
+        min-height: 36px;
+        padding: 0;
+        background-color: transparent;
+        border: 0;
+        border-radius: 0;
+        box-shadow: none;
+    }
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button,
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button * {
+        color: #8e8e96;              /* foreground-muted (grey-500) */
+    }
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button:hover,
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button:hover * {
+        color: #ededee;              /* foreground (grey-100) */
+    }
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button[data-testid="stBaseButton-segmented_controlActive"],
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button[data-testid="stBaseButton-segmented_controlActive"]:hover {
+        box-shadow: inset 0 -2px 0 #0095ff;   /* the key underline */
+    }
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button[data-testid="stBaseButton-segmented_controlActive"],
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button[data-testid="stBaseButton-segmented_controlActive"] * {
+        color: #61b0fe;              /* on-selected (blue-400) */
+        font-weight: 600;
+    }
+    .st-key-top_bar [data-baseweb="button-group"][role="radiogroup"] > button:focus-visible {
+        outline: 2px solid #61b0fe;  /* ring */
+        outline-offset: 2px;
+    }
     /* A picked tag (multiselect) keeps Streamlit's key fill; white on it is 3.1:1, so its
        label and remove icon take the dark on-accent (grey-950), 6.2:1 */
     [data-baseweb="tag"] span,
