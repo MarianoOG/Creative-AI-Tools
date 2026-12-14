@@ -43,12 +43,12 @@ st.html(
         color: #0e0e10;
         /* catch-accent: amber below, a touch of the key from the top-left */
         box-shadow: 0 10px 28px -12px rgba(245, 158, 11, 0.7),
-                    -10px -10px 28px -14px rgba(59, 130, 246, 0.45);
+                    -10px -10px 28px -14px rgba(0, 149, 255, 0.45);
     }
     [data-testid="stBaseButton-primary"]:focus-visible,
     [data-testid="stBaseButton-primaryFormSubmit"]:focus-visible,
     [data-testid="stPopoverButton"][kind="primary"]:focus-visible {
-        outline: 2px solid #60a5fa;  /* ring (blue-400), 2px out, like every button */
+        outline: 2px solid #61b0fe;  /* ring (blue-400), 2px out, like every button */
         outline-offset: 2px;
         box-shadow: none;
     }
@@ -82,10 +82,10 @@ st.html(
     /* The selected tab takes the key: on-selected label and a key underline */
     button[role="tab"][aria-selected="true"],
     button[role="tab"][aria-selected="true"] p {
-        color: #60a5fa;              /* on-selected (blue-400) */
+        color: #61b0fe;              /* on-selected (blue-400) */
     }
     [data-baseweb="tab-highlight"] {
-        background-color: #3b82f6;   /* key (blue-500) */
+        background-color: #0095ff;   /* key (blue-500) */
     }
     /* A view picker is the design system's SegmentedControl: a dark well with a border-strong
        edge at radius-sm (8px), its segments apart inside it at 5px, instead of Streamlit's joined bar */
@@ -110,23 +110,29 @@ st.html(
     /* The picked option of a view picker (and pills) is chosen: selected ground, blue label and edge */
     [data-testid="stBaseButton-segmented_controlActive"],
     [data-testid="stBaseButton-pillsActive"] {
-        background-color: rgba(59, 130, 246, 0.14);   /* selected */
-        border-color: rgba(96, 165, 250, 0.55);       /* selected-border */
-        color: #60a5fa;                                /* on-selected */
+        background-color: rgba(0, 149, 255, 0.14);   /* selected */
+        border-color: rgba(97, 176, 254, 0.55);       /* selected-border */
+        color: #61b0fe;                                /* on-selected */
     }
     [data-testid="stBaseButton-segmented_controlActive"] p,
     [data-testid="stBaseButton-pillsActive"] p {
-        color: #60a5fa;
+        color: #61b0fe;
+    }
+    /* A picked tag (multiselect) keeps Streamlit's key fill; white on it is 3.1:1, so its
+       label and remove icon take the dark on-accent (grey-950), 6.2:1 */
+    [data-baseweb="tag"] span,
+    [data-baseweb="tag"] svg {
+        color: #0e0e10;
     }
     /* The current page in the sidebar navigation, chosen the same way */
     [data-testid="stSidebarNavLink"][aria-current="page"] {
-        background-color: rgba(59, 130, 246, 0.14);
-        box-shadow: inset 0 0 0 1px rgba(96, 165, 250, 0.55);
+        background-color: rgba(0, 149, 255, 0.14);
+        box-shadow: inset 0 0 0 1px rgba(97, 176, 254, 0.55);
         animation: og-settle-row 240ms cubic-bezier(0.34, 1.3, 0.64, 1);   /* Settle: lands from 97% */
     }
     @keyframes og-settle-row { from { transform: scale(0.97); } }
     [data-testid="stSidebarNavLink"][aria-current="page"] span {
-        color: #60a5fa;
+        color: #61b0fe;
     }
     /* A piece card's synopsis: at most three lines, and always three lines tall so cards line up */
     .synopsis {
