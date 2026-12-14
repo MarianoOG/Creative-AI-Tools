@@ -118,6 +118,12 @@ st.html(
     [data-testid="stBaseButton-pillsActive"] p {
         color: #61b0fe;
     }
+    /* A picked tag (multiselect) keeps Streamlit's key fill; white on it is 3.1:1, so its
+       label and remove icon take the dark on-accent (grey-950), 6.2:1 */
+    [data-baseweb="tag"] span,
+    [data-baseweb="tag"] svg {
+        color: #0e0e10;
+    }
     /* The current page in the sidebar navigation, chosen the same way */
     [data-testid="stSidebarNavLink"][aria-current="page"] {
         background-color: rgba(0, 149, 255, 0.14);
