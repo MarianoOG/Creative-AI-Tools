@@ -142,10 +142,10 @@ const generate = (target, price) => call("generate", {
   ...(view.piece ? { piece: view.piece } : {}),
 });
 
-/** Ask Claude in the conversation; the person still agrees to the message there. */
+/** Ask the assistant in the conversation; the person still agrees to the message there. */
 async function ask(text) {
   const { isError } = await app.sendMessage({ role: "user", content: [{ type: "text", text }] });
-  notice = isError ? { text: "Claude did not take the message. Try again in a moment.", bad: true }
+  notice = isError ? { text: "The message was not sent. Try again in a moment.", bad: true }
     : { text: "Continue in the conversation." };
 }
 
@@ -267,7 +267,7 @@ function header(title, detail, back) {
 
 function worldsPage() {
   return [
-    ...header("Worlds", "Pick one, or ask Claude for a new one"),
+    ...header("Worlds", "Pick one, or ask for a new one in the chat"),
     h("div", { className: "list" }, view.worlds.map((world) => h("button", {
       onclick: () => open("view_world", { world: world.name }),
       textContent: `${words(world.name)} · ${plural(world.asset_count, "asset")}, ${plural(world.piece_count, "piece")}`,
@@ -335,7 +335,7 @@ function clipCard(clip) {
         : action(`${made ? "Regenerate" : "Generate"} · ${money(clip.price_usd)}`, `clip ${clip.id}`,
           () => generate({ kind: "clip", id: clip.id }, clip.price_usd),
           { main: Boolean(clip.check) && clip.video !== "current", disabled: !clip.check, title: clip.check ? "" : "Check it first" }),
-      made && !rendering && action("Review with Claude", `ask ${clip.id}`, () => ask(
+      made && !rendering && action("Review in chat", `ask ${clip.id}`, () => ask(
         `Look at clip ${clip.number} ("${clip.title}", id ${clip.id}) of ${view.piece} in the world ${view.world}. Compare it with its script and the designs, and tell me what to improve before I regenerate it.`))));
 }
 

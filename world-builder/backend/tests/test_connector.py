@@ -3,9 +3,12 @@
 import asyncio
 import base64
 import io
+import hashlib
 import json
+import re
 import threading
 import uuid
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,7 +16,7 @@ from mcp import Client
 from PIL import Image
 
 from app.assets import generation, video
-from app.connector import access, jobs, media
+from app.connector import access, jobs, media, sign_in
 from app.connector.server import APP_URI, mcp
 from app.main import app
 from app.settings import DATA_DIR
@@ -264,3 +267,75 @@ def test_reference_images_reach_the_render(renders):
     for _ in range(3):
         assert not use("edit_references", **asset, add=picture("green")).is_error
     assert "at most 4" in refused(use("edit_references", **asset, add=picture("green")))
+
+
+def test_signing_in_with_oauth(monkeypatch):
+    key, base = "k" * 64, "http://localhost:8000"
+    monkeypatch.setattr(access, "API_KEY", key)
+    monkeypatch.setattr(access, "PUBLIC_URL", base)
+    monkeypatch.setattr(app.router, "routes", [*app.router.routes, *sign_in.routes()])
+    client = TestClient(app, base_url=base, follow_redirects=False, raise_server_exceptions=False)
+    back = "https://chat.example/callback"
+
+    # A client with no access is told where to sign in.
+    refusal = client.post("/mcp", json={})
+    where = re.search('resource_metadata="(.+)"', refusal.headers["www-authenticate"]).group(1)
+    resource = client.get(where).json()
+    assert refusal.status_code == 401 and resource["resource"] == f"{base}/mcp"
+    server = client.get("/.well-known/oauth-authorization-server").json()
+    assert server["code_challenge_methods_supported"] == ["S256"]
+    assert [server["issuer"]] == resource["authorization_servers"] == [base]  # to the letter: clients compare it
+
+    def register(uri=back, method="none"):
+        return client.post(server["registration_endpoint"], json={
+            "redirect_uris": [uri], "client_name": "<b>Chat</b>", "token_endpoint_auth_method": method})
+    for bad in ("http://chat.example/callback", "javascript://x/%0aalert(1)"):
+        assert register(bad).status_code == 400
+    client_id = register().json()["client_id"]
+
+    verifier = "v" * 50
+    challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+
+    def ask(**changes):
+        return client.get(server["authorization_endpoint"], params={
+            "client_id": client_id, "redirect_uri": back, "response_type": "code", "code_challenge": challenge,
+            "code_challenge_method": "S256", "state": "s1", "resource": f"{base}/mcp", **changes})
+    assert ask(redirect_uri="https://evil.example/").status_code == 400
+    assert "invalid_target" in ask(resource="https://other.example/mcp").headers["location"]
+    page = ask().headers["location"]
+    shown = client.get(page)
+    assert "chat.example" in shown.text and "<b>Chat" not in shown.text
+    sealed = parse_qs(urlsplit(page).query)["request"][0]
+    assert client.post("/sign-in", data={"request": sealed, "key": "wrong"}).status_code == 403
+    assert client.post("/sign-in", data={"request": sealed[:-1] + "x", "key": key}).status_code == 400
+
+    def code():
+        answer = client.post("/sign-in", data={"request": sealed, "key": key}).headers["location"]
+        assert answer.startswith(back)
+        query = parse_qs(urlsplit(answer).query)
+        assert query["state"] == ["s1"] and query["iss"] == [base]
+        return query["code"][0]
+
+    def token(**form):
+        return client.post(server["token_endpoint"], data={"client_id": client_id, **form})
+    grant = {"grant_type": "authorization_code", "redirect_uri": back}
+    assert token(**grant, code=code(), code_verifier="w" * 50).status_code == 400
+    once = code()
+    tokens = token(**grant, code=once, code_verifier=verifier).json()
+    assert token(**grant, code=once, code_verifier=verifier).status_code == 400
+    other = register("https://other.example/callback").json()["client_id"]
+    refresh = {"grant_type": "refresh_token", "refresh_token": tokens["refresh_token"]}
+    assert client.post("/token", data={**refresh, "client_id": other}).status_code == 400
+    tokens = token(**refresh).json()
+
+    def status(path, sent):
+        return client.post(path, json={}, headers={"authorization": f"Bearer {sent}"}).status_code
+    # The token opens MCP and nothing else; no other sealed text opens it. (Past the key, /mcp fails: it is not started.)
+    assert status("/mcp", tokens["access_token"]) != 401
+    assert status("/worlds", tokens["access_token"]) == 401
+    for not_access in (tokens["refresh_token"], once, client_id, sealed):
+        assert status("/mcp", not_access) == 401
+    expired = access.seal("access", {}, -1)
+    assert status("/mcp", expired) == 401
+    monkeypatch.setattr(access, "API_KEY", "n" * 64)  # a new key signs everyone out
+    assert status("/mcp", tokens["access_token"]) == 401

@@ -1,4 +1,4 @@
-"""Images and videos as Claude and the MCP app can take them: small JPEGs, a contact sheet per video, and files in pieces.
+"""Images and videos as the assistant and the MCP app can take them: small JPEGs, a contact sheet per video, and files in pieces.
 
 A tool result holds about 150,000 characters, so nothing here returns more than :data:`MAX_BYTES` at once.
 """
@@ -96,8 +96,8 @@ def thumbnail(path: Path) -> bytes:
         return jpeg(image, THUMBNAIL_SIDE)
 
 
-def for_claude(path: Path, limit: int) -> bytes:
-    """What Claude looks at: the image, or the video's contact sheet."""
+def for_model(path: Path, limit: int) -> bytes:
+    """What the assistant looks at: the image, or the video's contact sheet."""
     if path.suffix.lower() == ".mp4":
         return jpeg(contact_sheet(path), SHEET_COLUMNS * SHEET_FRAME_WIDTH, limit)
     with Image.open(path) as image:

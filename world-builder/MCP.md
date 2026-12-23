@@ -1,18 +1,20 @@
-# World Builder in Claude (MCP)
+# World Builder as an MCP server
 
-The backend is also an MCP server: Claude builds the world, writes the script, checks it, generates and looks at the
-result, in a conversation. An MCP app shows worlds and pieces inside the chat, with buttons to check, generate and
-play. It uses the same functions, files and API keys as the Streamlit UI, so both show the same worlds.
+The backend is also an MCP server: in any AI app that connects to one, the assistant builds the world, writes the
+script, checks it, generates and looks at the result, in a conversation. An
+[MCP app](https://modelcontextprotocol.io/extensions/apps/overview) shows worlds and pieces inside the chat, with buttons
+to check, generate and play, in the AI apps that draw them; the rest get text. It uses the same functions, files and API
+keys as the Streamlit UI, so both show the same worlds.
 
 ## Tools
 
 | Step | Tools | The check in that step |
 | --- | --- | --- |
 | World | `view_world`*, `save_world` | `next_steps` says what is missing |
-| Characters, locations, objects | `save_assets`, `generate`*, `look` | Claude sees each image and corrects the description |
+| Characters, locations, objects | `save_assets`, `generate`*, `look` | The assistant sees each image and corrects the description |
 | Script | `save_script`, `view_piece`* | Syntax problems, and a question before removing a shot that has a frame |
 | Before paying | `check_piece`, `edit_piece` | What the text leaves out, missing assets, what to build in the edit |
-| Frames and clips | `generate`*, `wait_for_renders`, `look` | A clip needs a current check; Claude sees 12 frames of it in one image |
+| Frames and clips | `generate`*, `wait_for_renders`, `look` | A clip needs a current check; the assistant sees 12 frames of it in one image |
 | Clean up | `remove` | Only what you ask for |
 
 \* Shows the app. `generate` starts nothing when its estimate is over the `budget_usd` you agreed to; a button in the
@@ -27,7 +29,7 @@ link or file path.
 | --- | --- |
 | Worlds | Open a world |
 | World | See its style, next steps, spending, pieces and assets. Generate or regenerate an asset's image, with its price on the button. Add up to four reference images to an asset, or remove one |
-| Piece | Read the script, check each clip, generate key frames and clips, play a clip, and send it to Claude for a review |
+| Piece | Read the script, check each clip, generate key frames and clips, play a clip, and ask for a review of it in the chat |
 
 ![The list of worlds](screenshots/worlds.png)
 
@@ -37,20 +39,22 @@ link or file path.
 
 The pictures in these screenshots are placeholders, not renders.
 
-References are inspiration for the asset's main image: its next render uses them, and Claude can look at them. They go in
+References are inspiration for the asset's main image: its next render uses them, and the assistant can look at them. They go in
 with the button because an image attached to the chat cannot reach a tool.
 
 ## Run it locally
 
 Follow Setup in the [README](README.md) first, and start the backend (`uvicorn` or Docker).
 
-**Claude Code** connects to it directly. It reads the text; a terminal does not draw the app:
+**An app on this computer** (a terminal or an editor) connects to `http://localhost:8000/mcp`, over HTTP and with no
+sign-in. Many read it from a file like this one:
 
-```bash
-claude mcp add --transport http world-builder http://localhost:8000/mcp
+```json
+{ "mcpServers": { "world-builder": { "type": "http", "url": "http://localhost:8000/mcp" } } }
 ```
 
-**The Claude apps** connect from Anthropic's servers, so they need a public address. While you try it, a tunnel such as
+**An app on the web or a phone** connects from its maker's servers, so it needs a public address. While you try it, a
+tunnel such as
 [Cloudflare's](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
 gives one:
 
@@ -63,13 +67,33 @@ export PUBLIC_URL=https://the-address-it-printed MCP_API_KEY=$(openssl rand -hex
 echo "$MCP_API_KEY"; uvicorn app.main:app
 ```
 
-Then [add it to Claude](#add-it-to-claude). With the key set, the Streamlit UI cannot reach the backend: stop the tunnel and
+Then [connect to it](#connect-and-sign-in). With the key set, the Streamlit UI cannot reach the backend: stop the tunnel and
 start the backend without the two variables to use it.
+
+## Connect and sign in
+
+Add a custom MCP server (some apps call it a connector) in your app's settings, with `$PUBLIC_URL/mcp` as its URL. The
+key, `MCP_API_KEY`, protects it in one of two ways, whichever the app offers:
+
+| Sign-in | What you do | For |
+| --- | --- | --- |
+| **OAuth** | Choose OAuth, with no client ID or secret. A page of your own server opens: type the key there | Chat apps |
+| **Fixed key** | Send the key in the `x-api-key` header, or as `Authorization: Bearer` | Apps with a field for headers, scripts, and the HTTP API |
+
+![The sign-in page](screenshots/sign-in.png)
+
+The page says where the access goes: continue only if that is your app, and you started it. An app that signed in
+reaches the MCP server only, never the HTTP API, and stays signed in until it goes unused for 30 days.
+
+To sign every app out, change the key: add a new version of the `MCP_API_KEY` secret and deploy again. One app cannot be
+signed out on its own. Everyone who has the key has the same access: for several people with their own accounts, put an
+identity provider in place of `sign_in.py`.
 
 ## Deploy to Google Cloud Run
 
-One service (the backend image as it is) and one bucket, mounted as `/data`. Every request needs your key. From
-`world-builder/`, with `gcloud` signed in and a project that has billing:
+One service (the backend image as it is) and one bucket, mounted as `/data`. Every request needs
+[your key or a sign-in](#connect-and-sign-in). From `world-builder/`, with `gcloud` signed in and a project that has
+billing:
 
 ```bash
 export PROJECT=your-project REGION=europe-west1 BUCKET=your-project-world-builder
@@ -87,7 +111,7 @@ export ACCOUNT=world-builder@$PROJECT.iam.gserviceaccount.com
 gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
   --member=serviceAccount:$ACCOUNT --role=roles/storage.objectUser
 
-# The keys. MCP_API_KEY is a new one, that you will give to Claude: save it.
+# The keys. MCP_API_KEY is a new one, that you sign in with: save it.
 export MCP_API_KEY=$(openssl rand -hex 32); echo "$MCP_API_KEY"
 for NAME in MCP_API_KEY RUNWARE_API_KEY JEV_API_KEY GEMINI_API_KEY; do
   if [ $NAME = MCP_API_KEY ]; then VALUE=$MCP_API_KEY; else printf "$NAME: "; read -rs VALUE; echo; fi
@@ -115,20 +139,13 @@ curl -s -H "x-api-key: $MCP_API_KEY" $PUBLIC_URL/worlds                         
 
 Why these options:
 
-- `--allow-unauthenticated`: Claude calls from Anthropic's servers and cannot sign in to Google. The backend asks for
-  the key itself, and does not start on Cloud Run without one.
+- `--allow-unauthenticated`: AI apps cannot sign in to Google. The backend asks for the key itself, and does not start on Cloud Run without one.
 - `--max-instances 1`: the store is files and the locks are in memory, so there can only be one backend.
 - `--no-cpu-throttling`: renders go on after the tool call that started them has answered.
 
 With no requests, Cloud Run can stop the instance, and a render in progress is lost although it was paid for.
 `wait_for_renders` and an open app keep it busy. To render and walk away, keep one instance up, which is
 billed all the time: `gcloud run services update world-builder --region $REGION --min 1` (and `--min 0` after).
-
-### Add it to Claude
-
-In Claude, Customize > Connectors > Add > Add custom connector: the URL is `$PUBLIC_URL/mcp`, and the sign-in is **API
-key** with header `x-api-key` (or **No sign-in**, and `x-api-key` under Request headers). It then works on the web,
-desktop and mobile.
 
 ### Move worlds between your computer and the cloud
 
@@ -144,7 +161,8 @@ Each copies one side over the other and does not merge: work on a world in one p
 `backend/app/connector/`:
 
 - `server.py`: the tools, over the HTTP API's own functions.
-- `jobs.py`: renders in the background, because Claude's tool calls end after 240 seconds.
+- `jobs.py`: renders in the background, because AI apps end a tool call after a few minutes or less.
 - `media.py`: images small enough for a tool result, contact sheets, and files by link or in pieces.
-- `access.py`: the key, and the signed links (one file, for up to a day) that images and videos use.
+- `access.py`: the key, what is signed with it, and the signed links (one file, for up to a day) that images and videos use.
+- `sign_in.py`: OAuth for the apps that cannot send the key, with the MCP SDK's endpoints.
 - `app.html`: the MCP app, with `ext-apps.js` (the official MCP Apps client, vendored) put inside it when served.

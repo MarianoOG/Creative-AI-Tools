@@ -3,10 +3,10 @@
 The tools are not the HTTP API one to one. Each is a step of the work (set the world, write the script, check,
 generate, look, correct), takes many items at once and calls the same functions the API does, in this process.
 
-- ``view_world``, ``view_piece`` and ``generate`` carry the MCP app (``app.html``): Claude gets text, the person
+- ``view_world``, ``view_piece`` and ``generate`` carry the MCP app (``app.html``): the assistant gets text, the person
   gets the page, drawn from the ``structured_content``.
 - Rendering runs in the background (:mod:`jobs`), and only within the ``budget_usd`` the person agreed to.
-- ``look`` gives Claude the images, and a contact sheet for a clip, so it can judge them.
+- ``look`` gives the assistant the images, and a contact sheet for a clip, so it can judge them.
 """
 
 from __future__ import annotations
@@ -78,7 +78,7 @@ apps = Apps()
 # --- shared ----------------------------------------------------------------------
 
 def _tool(fn: Callable) -> Callable:
-    """The library's and the API's refusals, as errors Claude can read."""
+    """The library's and the API's refusals, as errors the assistant can read."""
     @functools.wraps(fn)
     def wrapped(*args: Any, **kwargs: Any) -> Any:
         try:
@@ -108,7 +108,7 @@ def _without_media(data: Any) -> Any:
 
 
 def _shown(view: Dict, text: Any = None) -> CallToolResult:
-    """A result the app draws from ``view``, and Claude reads as ``text`` (the view itself when left out)."""
+    """A result the app draws from ``view``, and the assistant reads as ``text`` (the view itself when left out)."""
     return CallToolResult(content=[TextContent(type="text", text=_text(_without_media(view if text is None else text)))],
                           structured_content=view)
 
@@ -523,7 +523,8 @@ def generate(
 
 def wait_for_renders(
     world: str,
-    seconds: Annotated[int, Field(ge=0, le=200, description="How long to wait at most.")] = 120,
+    seconds: Annotated[int, Field(ge=0, le=200, description="How long to wait at most. Some "
+                                    "clients end a call after a minute.")] = 45,
 ) -> str:
     """Wait until everything rendering in the world is done, or the time is up, and say how each one ended. Images take
     under a minute or two, clips several minutes: call it again while something is still rendering."""
@@ -576,7 +577,7 @@ def look(
         if not path:
             content.append(TextContent(type="text", text=f"{label}\n(nothing here yet)"))
             continue
-        image = media.for_claude(media.media_file(path), media.MAX_BYTES // len(found))
+        image = media.for_model(media.media_file(path), media.MAX_BYTES // len(found))
         content += [TextContent(type="text", text=f"{label}\nFull size: {_file(path)}"),
                     ImageContent(type="image", data=base64.b64encode(image).decode(), mime_type="image/jpeg")]
     return CallToolResult(content=content)
