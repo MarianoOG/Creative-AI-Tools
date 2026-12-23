@@ -67,32 +67,22 @@ export PUBLIC_URL=https://the-address-it-printed MCP_API_KEY=$(openssl rand -hex
 echo "$MCP_API_KEY"; uvicorn app.main:app
 ```
 
-Then [connect to it](#connect-and-sign-in). With the key set, the Streamlit UI cannot reach the backend: stop the tunnel and
+Then [connect to it](#connect-with-the-key). With the key set, the Streamlit UI cannot reach the backend: stop the tunnel and
 start the backend without the two variables to use it.
 
-## Connect and sign in
+## Connect with the key
 
-Add a custom MCP server (some apps call it a connector) in your app's settings, with `$PUBLIC_URL/mcp` as its URL. The
-key, `MCP_API_KEY`, protects it in one of two ways, whichever the app offers:
+Add a custom MCP server (some apps call it a connector) in your app's settings, with `$PUBLIC_URL/mcp` as its URL, and
+your `MCP_API_KEY` as an API key in the `x-api-key` header. `Authorization: Bearer` works too. The app needs a field for
+an API key or for request headers: one that only offers OAuth cannot connect.
 
-| Sign-in | What you do | For |
-| --- | --- | --- |
-| **OAuth** | Choose OAuth, with no client ID or secret. A page of your own server opens: type the key there | Chat apps |
-| **Fixed key** | Send the key in the `x-api-key` header, or as `Authorization: Bearer` | Apps with a field for headers, scripts, and the HTTP API |
-
-![The sign-in page](screenshots/sign-in.png)
-
-The page says where the access goes: continue only if that is your app, and you started it. An app that signed in
-reaches the MCP server only, never the HTTP API, and stays signed in until it goes unused for 30 days.
-
-To sign every app out, change the key: add a new version of the `MCP_API_KEY` secret and deploy again. One app cannot be
-signed out on its own. Everyone who has the key has the same access: for several people with their own accounts, put an
-identity provider in place of `sign_in.py`.
+The key is for one person: whoever has it can change every world and spend your API credits. To replace it, add a new
+version of the `MCP_API_KEY` secret and deploy again.
 
 ## Deploy to Google Cloud Run
 
 One service (the backend image as it is) and one bucket, mounted as `/data`. Every request needs
-[your key or a sign-in](#connect-and-sign-in). From `world-builder/`, with `gcloud` signed in and a project that has
+[your key](#connect-with-the-key). From `world-builder/`, with `gcloud` signed in and a project that has
 billing:
 
 ```bash
@@ -111,7 +101,7 @@ export ACCOUNT=world-builder@$PROJECT.iam.gserviceaccount.com
 gcloud storage buckets add-iam-policy-binding gs://$BUCKET \
   --member=serviceAccount:$ACCOUNT --role=roles/storage.objectUser
 
-# The keys. MCP_API_KEY is a new one, that you sign in with: save it.
+# The keys. MCP_API_KEY is a new one, that you connect with: save it.
 export MCP_API_KEY=$(openssl rand -hex 32); echo "$MCP_API_KEY"
 for NAME in MCP_API_KEY RUNWARE_API_KEY JEV_API_KEY GEMINI_API_KEY; do
   if [ $NAME = MCP_API_KEY ]; then VALUE=$MCP_API_KEY; else printf "$NAME: "; read -rs VALUE; echo; fi
@@ -163,6 +153,5 @@ Each copies one side over the other and does not merge: work on a world in one p
 - `server.py`: the tools, over the HTTP API's own functions.
 - `jobs.py`: renders in the background, because AI apps end a tool call after a few minutes or less.
 - `media.py`: images small enough for a tool result, contact sheets, and files by link or in pieces.
-- `access.py`: the key, what is signed with it, and the signed links (one file, for up to a day) that images and videos use.
-- `sign_in.py`: OAuth for the apps that cannot send the key, with the MCP SDK's endpoints.
+- `access.py`: the key, and the signed links (one file, for up to a day) that images and videos use.
 - `app.html`: the MCP app, with `ext-apps.js` (the official MCP Apps client, vendored) put inside it when served.

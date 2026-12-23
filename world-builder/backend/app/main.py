@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from fastapi import FastAPI
 
-from app.connector import access, media, sign_in
+from app.connector import access, media
 from app.connector.server import http_app, mcp
 from app.routers import assets, story, worlds
 
@@ -20,7 +20,7 @@ app.include_router(assets.router)
 app.include_router(worlds.router)
 app.include_router(story.router)
 app.include_router(media.router)
-app.router.routes.extend([*http_app.routes, *sign_in.routes()])  # /mcp, and the way in to it
+app.router.routes.extend(http_app.routes)  # /mcp
 
 
 @app.get("/health", include_in_schema=False)
