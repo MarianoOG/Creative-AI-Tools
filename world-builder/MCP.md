@@ -77,19 +77,23 @@ your `MCP_API_KEY` as an API key in the `x-api-key` header. `Authorization: Bear
 an API key or for request headers: one that only offers OAuth cannot connect.
 
 The key is for one person: whoever has it can change every world and spend your API credits. To replace it, add a new
-version of the `MCP_API_KEY` secret and deploy again.
+version of the `MCP_API_KEY` secret and run the deploy workflow again.
 
 ## Deploy to Google Cloud Run
 
 One service (the backend image as it is) and one bucket, mounted as `/data`. Every request needs
-[your key](#connect-with-the-key). From `world-builder/`, with `gcloud` signed in and a project that has
-billing:
+[your key](#connect-with-the-key). You create the service once; after that, GitHub Actions builds the backend and
+deploys it on every merge to `main` that changes `world-builder/backend/`.
+
+### 1. Create the service
+
+With `gcloud` signed in and a project that has billing:
 
 ```bash
 export PROJECT=your-project REGION=europe-west1 BUCKET=your-project-world-builder
 gcloud config set project $PROJECT
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com \
-  secretmanager.googleapis.com storage.googleapis.com
+gcloud services enable run.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com \
+  storage.googleapis.com iamcredentials.googleapis.com sts.googleapis.com
 
 # The worlds. Hierarchical namespace is needed: the app renames folders.
 gcloud storage buckets create gs://$BUCKET --location=$REGION \
@@ -110,9 +114,10 @@ for NAME in MCP_API_KEY RUNWARE_API_KEY JEV_API_KEY GEMINI_API_KEY; do
     --member=serviceAccount:$ACCOUNT --role=roles/secretmanager.secretAccessor
 done
 
-# The service.
+# The service, with a sample page in it until GitHub deploys the backend.
 export PUBLIC_URL=https://world-builder-$(gcloud projects describe $PROJECT --format='value(projectNumber)').$REGION.run.app
-gcloud run deploy world-builder --source backend --region $REGION --port 8000 --service-account $ACCOUNT \
+gcloud run deploy world-builder --image us-docker.pkg.dev/cloudrun/container/hello --region $REGION --port 8000 \
+  --service-account $ACCOUNT \
   --allow-unauthenticated --max-instances 1 --no-cpu-throttling --memory 2Gi --timeout 300 \
   --execution-environment gen2 \
   --add-volume name=data,type=cloud-storage,bucket=$BUCKET --add-volume-mount volume=data,mount-path=/data \
@@ -120,16 +125,61 @@ gcloud run deploy world-builder --source backend --region $REGION --port 8000 --
   --set-secrets MCP_API_KEY=MCP_API_KEY:latest,RUNWARE_API_KEY=RUNWARE_API_KEY:latest,JEV_API_KEY=JEV_API_KEY:latest,GEMINI_API_KEY=GEMINI_API_KEY:latest
 ```
 
-Run the last command again to deploy a new version, when nothing is rendering. Check it:
+### 2. Let GitHub deploy
+
+In the same terminal. GitHub signs in with a short-lived token instead of a stored key, and only from the `main` branch
+of your repository:
+
+```bash
+export REPO=your-user/your-repository
+export NUMBER=$(gcloud projects describe $PROJECT --format='value(projectNumber)')
+export DEPLOYER=world-builder-deploy@$PROJECT.iam.gserviceaccount.com
+
+# Where the images go.
+gcloud artifacts repositories create world-builder --repository-format=docker --location=$REGION
+
+# An account that can only push those images and deploy this service.
+gcloud iam service-accounts create world-builder-deploy
+gcloud artifacts repositories add-iam-policy-binding world-builder --location=$REGION \
+  --member=serviceAccount:$DEPLOYER --role=roles/artifactregistry.writer
+gcloud run services add-iam-policy-binding world-builder --region=$REGION \
+  --member=serviceAccount:$DEPLOYER --role=roles/run.developer
+gcloud iam service-accounts add-iam-policy-binding $ACCOUNT \
+  --member=serviceAccount:$DEPLOYER --role=roles/iam.serviceAccountUser
+
+# GitHub may use that account.
+gcloud iam workload-identity-pools create github --location=global
+gcloud iam workload-identity-pools providers create-oidc github --location=global --workload-identity-pool=github \
+  --issuer-uri=https://token.actions.githubusercontent.com \
+  --attribute-mapping=google.subject=assertion.sub,attribute.repository=assertion.repository \
+  --attribute-condition="assertion.repository == '$REPO' && assertion.ref == 'refs/heads/main'"
+gcloud iam service-accounts add-iam-policy-binding $DEPLOYER --role=roles/iam.workloadIdentityUser \
+  --member=principalSet://iam.googleapis.com/projects/$NUMBER/locations/global/workloadIdentityPools/github/attribute.repository/$REPO
+
+# What the workflow reads. It does nothing until GCP_REGION is set.
+gh secret set GCP_PROJECT --repo $REPO --body $PROJECT
+gh secret set GCP_WORKLOAD_IDENTITY_PROVIDER --repo $REPO \
+  --body projects/$NUMBER/locations/global/workloadIdentityPools/github/providers/github
+gh variable set GCP_REGION --repo $REPO --body $REGION
+```
+
+Without `gh`, add the two secrets and the variable in the repository's Settings > Secrets and variables > Actions.
+
+### 3. Deploy
+
+The first time, run **World Builder backend** by hand in the repository's Actions tab (Run workflow). It builds the
+image, runs the tests in it, and deploys it; if a test fails, the service stays as it was. A deploy can end a render in
+progress: merge backend changes when nothing is rendering. Check it:
 
 ```bash
 curl -s -o /dev/null -w '%{http_code}\n' $PUBLIC_URL/worlds                             # 401
 curl -s -H "x-api-key: $MCP_API_KEY" $PUBLIC_URL/worlds                                 # your worlds
 ```
 
-Why these options:
+Why the service has these options:
 
-- `--allow-unauthenticated`: AI apps cannot sign in to Google. The backend asks for the key itself, and does not start on Cloud Run without one.
+- `--allow-unauthenticated`: AI apps cannot sign in to Google. The backend asks for the key itself, and does not start on
+  Cloud Run without one.
 - `--max-instances 1`: the store is files and the locks are in memory, so there can only be one backend.
 - `--no-cpu-throttling`: renders go on after the tool call that started them has answered.
 
@@ -140,8 +190,8 @@ billed all the time: `gcloud run services update world-builder --region $REGION 
 ### Move worlds between your computer and the cloud
 
 ```bash
-gcloud storage rsync -r ../data/assets gs://$BUCKET/assets     # up
-gcloud storage rsync -r gs://$BUCKET/assets ../data/assets     # down, for example to use the Streamlit UI
+gcloud storage rsync -r data/assets gs://$BUCKET/assets     # up, from the repository's root
+gcloud storage rsync -r gs://$BUCKET/assets data/assets     # down, for example to use the Streamlit UI
 ```
 
 Each copies one side over the other and does not merge: work on a world in one place at a time.
