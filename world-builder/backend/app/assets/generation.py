@@ -60,6 +60,9 @@ DEFAULT_PROVIDER = "nano-banana"
 #: Rough USD per final frame (1K), shown on the Storyboard until the world's cost log has real ones.
 PRICE_ESTIMATES = {"gpt-image-sunburst": 0.07, "gpt-image-flare": 0.17, "nano-banana": 0.034, "flux-3": 0.048,
                    "flux-3-klein": 0.004}
+#: The same for an asset's variation (2K, high quality): the top of each model's range.
+ASSET_PRICE_ESTIMATES = {"gpt-image-sunburst": 0.19, "gpt-image-flare": 0.19, "nano-banana": 0.05, "flux-3": 0.10,
+                         "flux-3-klein": 0.02}
 #: The models a final frame can use (all of them), and the default one.
 FINAL_PROVIDERS = tuple(PROVIDERS)
 DEFAULT_FINAL_PROVIDER = "nano-banana"

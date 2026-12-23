@@ -19,6 +19,9 @@ to use another); worlds live in `data/assets/`. The backend returns paths relati
 opens them itself. API docs are at http://localhost:8000/docs; how generation
 works is in `backend/app/assets/README.md`.
 
+The backend is also an MCP server, so Claude can do the whole job in a conversation: see [MCP.md](MCP.md) to
+install it locally or deploy it to Google Cloud Run.
+
 ## Pages
 
 | Page | What it shows |

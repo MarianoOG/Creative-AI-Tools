@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>World Builder</title>
+<style>
+  :root {
+    --ground: var(--color-background-secondary, light-dark(#f5f4ed, #262624));
+    --text: var(--color-text-primary, light-dark(#141413, #faf9f5));
+    --muted: var(--color-text-secondary, light-dark(#3d3d3a, #c2c0b6));
+    --line: var(--color-border-secondary, light-dark(#1f1e1d4d, #dedcd14d));
+    --info: var(--color-text-info, light-dark(#3266ad, #80aadd));
+    --warn: var(--color-text-warning, light-dark(#5a4815, #d1a041));
+    --bad: var(--color-text-danger, light-dark(#7f2c28, #ee8884));
+    --radius: var(--border-radius-md, 8px);
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { font: 14px/1.45 var(--font-sans, system-ui, sans-serif); color: var(--text); padding: 16px; }
+  h1 { font-size: 18px; font-weight: 600; margin: 0; }
+  h2 { font-size: 14px; font-weight: 600; margin: 24px 0 8px; }
+  p { margin: 4px 0; overflow-wrap: anywhere; }
+  .muted { color: var(--muted); }
+  .small { font-size: 12px; }
+  .warn { color: var(--warn); }
+  .bad { color: var(--bad); }
+  .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .spread { justify-content: space-between; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 16px; }
+  .clips { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
+  .card { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+  .card .row { margin-top: auto; padding-top: 4px; }
+  .clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .picture { background: var(--ground); border-radius: var(--radius); overflow: hidden; display: grid; place-items: center;
+    aspect-ratio: var(--ratio, 16 / 9); position: relative; border: 1px solid var(--line); }
+  .picture img, .picture video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .picture .play { position: absolute; }
+  button { font: inherit; color: var(--text); background: transparent; border: 1px solid var(--line); min-height: 44px;
+    border-radius: var(--radius); padding: 0 14px; cursor: pointer; }
+  button:hover:not(:disabled) { background: var(--ground); }
+  button:focus-visible, summary:focus-visible { outline: 2px solid var(--info); outline-offset: 2px; }
+  button:disabled { opacity: .55; cursor: default; }
+  button.main { background: var(--text); color: var(--color-text-inverse, light-dark(#fff, #141413)); border-color: transparent; }
+  button.main:hover:not(:disabled) { background: var(--text); opacity: .88; }
+  .play { background: #141413cc; color: #fff; border: 0; }
+  .list { display: grid; gap: 8px; }
+  .list button { text-align: left; padding: 10px 14px; }
+  ul { margin: 4px 0; padding-left: 18px; }
+  summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 8px; }
+  summary::before { content: "▸"; }
+  details[open] > summary::before { content: "▾"; }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--font-mono, ui-monospace, monospace);
+    background: var(--ground); border-radius: var(--radius); padding: 12px; margin: 0; }
+</style>
+</head>
+<body>
+<main id="main" aria-live="polite"><p class="muted">Loading…</p></main>
+<script type="module">/*EXT_APPS*/</script>
+<script type="module">
+// Every text goes through textContent (h), never through innerHTML: scripts and names are content, not markup.
+const main = document.getElementById("main");
+const app = new App({ name: "World Builder", version: "1.0.0" }, { availableDisplayModes: ["inline", "fullscreen"] });
+
+let view = null;       // the last structuredContent
+let notice = null;     // {text, bad} of the last action
+let busy = new Set();  // actions waiting for the server
+let timer = 0;
+const POLL_MS = 5000;
+
+function h(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.flat().filter((child) => child !== null && child !== undefined && child !== false));
+  return node;
+}
+const money = (usd) => "$" + (usd < 0.1 ? usd.toFixed(3).replace(/0$/, "") : usd.toFixed(2));
+const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const words = (name) => name.replaceAll("_", " ");
+
+// --- the server ---------------------------------------------------------------
+
+async function call(name, args) {
+  const result = await app.callServerTool({ name, arguments: args }, { timeout: 230000 });
+  if (result.isError) throw new Error(result.content?.find((block) => block.type === "text")?.text ?? "It failed.");
+  return result;
+}
+
+/** Whether two views would be drawn the same: how long a render has run is not shown. */
+const drawn = (data) => JSON.stringify({ ...data, rendering: data?.rendering?.map(({ seconds, ...render }) => render) });
+
+function show(next) {
+  if (!next?.view) return;
+  const changed = drawn(view) !== drawn(next);
+  view = next;
+  // A playing video is not redrawn under the person: the next update does it.
+  const playing = [...main.querySelectorAll("video")].some((video) => !video.paused && !video.ended);
+  if (changed && !playing) draw();
+  schedule();
+}
+
+function schedule() {
+  clearTimeout(timer);
+  if (view?.rendering?.length) timer = setTimeout(refresh, POLL_MS);
+}
+
+async function open(name, args) {
+  try { show((await call(name, args)).structuredContent); }
+  catch (error) { notice = { text: error.message, bad: true }; draw(); schedule(); }
+}
+function refresh() {
+  if (document.hidden) return schedule();
+  if (view?.view === "piece") return open("view_piece", { world: view.world, piece: view.piece });
+  return open("view_world", view?.world ? { world: view.world } : {});
+}
+
+/** A button that runs ``work`` once at a time, then shows the world or piece as it is now. */
+function action(label, id, work, { main: primary = false, disabled = false, title = "" } = {}) {
+  return h("button", {
+    className: primary ? "main" : "", textContent: busy.has(id) ? "Working…" : label, title,
+    disabled: disabled || busy.has(id),
+    onclick: async () => {
+      busy.add(id); notice = null; draw();
+      try { await work(); } catch (error) { notice = { text: error.message, bad: true }; }
+      busy.delete(id); draw();
+      await refresh();
+    },
+  });
+}
+
+const generate = (target, price) => call("generate", {
+  world: view.world, targets: [target], budget_usd: Math.ceil(price * 1000) / 1000,
+  ...(view.piece ? { piece: view.piece } : {}),
+});
+
+/** Ask Claude in the conversation; the person still agrees to the message there. */
+async function ask(text) {
+  const { isError } = await app.sendMessage({ role: "user", content: [{ type: "text", text }] });
+  notice = isError ? { text: "Claude did not take the message. Try again in a moment.", bad: true }
+    : { text: "Continue in the conversation." };
+}
+
+// --- images and videos ------------------------------------------------------------
+
+const thumbnails = new Map();  // path -> promise of a source
+function thumbnail(media) {
+  if (media.thumb) return Promise.resolve(media.thumb);
+  if (!thumbnails.has(media.path)) {
+    const loading = call("get_media", { path: media.path })
+      .then((result) => "data:image/jpeg;base64," + result.structuredContent.data);
+    loading.catch(() => thumbnails.delete(media.path));
+    thumbnails.set(media.path, loading);
+  }
+  return thumbnails.get(media.path);
+}
+
+/** The whole file: its link, or (on this computer) read in pieces through the server. */
+async function source(media, progress) {
+  if (media.url) return media.url;
+  const parts = [];
+  for (let offset = 0; offset !== null;) {
+    const part = (await call("get_media", { path: media.path, offset })).structuredContent;
+    parts.push(part.data);  // every piece but the last is a multiple of 3 bytes, so the base64 joins cleanly
+    offset = part.next;
+    progress(offset === null ? 1 : offset / part.size);
+  }
+  return "data:video/mp4;base64," + parts.join("");
+}
+
+function picture(media, alt, { video = false, ratio = "" } = {}) {
+  const box = h("div", { className: "picture" });
+  if (ratio) box.style.setProperty("--ratio", ratio);
+  if (!media) { box.append(h("span", { className: "muted small", textContent: "Nothing generated yet" })); return box; }
+  const image = h("img", { alt });
+  image.onerror = () => image.replaceWith(h("span", { className: "muted small", textContent: "Could not load it" }));
+  thumbnail(media).then((src) => { image.src = src; }, () => image.onerror());
+  box.append(image);
+  if (video) {
+    const play = h("button", { className: "play", textContent: "▶ Play", ariaLabel: `Play ${alt}` });
+    play.onclick = async () => {
+      play.disabled = true;
+      try {
+        const src = await source(media, (done) => { play.textContent = `${Math.round(done * 100)}%`; });
+        box.replaceChildren(h("video", { src, controls: true, autoplay: true, playsInline: true }));
+      } catch (error) { play.disabled = false; play.textContent = "Try again"; }
+    };
+    box.append(play);
+  }
+  return box;
+}
+
+// --- pages ---------------------------------------------------------------------------
+
+const RATIOS = { landscape: "16 / 9", square: "1", portrait: "9 / 16", panorama: "21 / 9" };
+const steps = (list) => list?.length ? h("ul", { className: "small" }, list.map((step) => h("li", { textContent: step }))) : null;
+const isRendering = (kind, unit) => view.rendering.find((render) => render.kind === kind && render.unit === unit);
+const failure = (kind, unit) => {
+  const last = view.last_renders.find((render) => render.kind === kind && render.unit === unit);
+  return last?.error ? h("p", { className: "small bad", textContent: `Last render failed: ${last.error}` }) : null;
+};
+
+function header(title, detail, back) {
+  return [
+    h("div", { className: "row spread" },
+      h("div", { className: "row" }, back && h("button", { textContent: "‹", ariaLabel: "Back", onclick: back }),
+        h("div", {}, h("h1", { textContent: title }), h("p", { className: "small muted", textContent: detail }))),
+      h("button", { textContent: "Refresh", onclick: refresh })),
+    notice && h("p", { className: notice.bad ? "bad" : "muted", textContent: notice.text, role: "status" }),
+    view.rendering?.length ? h("p", { className: "small", role: "status", textContent: "Rendering now: "
+      + view.rendering.map((render) => render.what + (render.queued ? " (waiting)" : "")).join(" · ") }) : null,
+  ];
+}
+
+function worldsPage() {
+  return [
+    ...header("Worlds", "Pick one, or ask Claude for a new one"),
+    h("div", { className: "list" }, view.worlds.map((world) => h("button", {
+      onclick: () => open("view_world", { world: world.name }),
+      textContent: `${words(world.name)} · ${plural(world.asset_count, "asset")}, ${plural(world.piece_count, "piece")}`,
+    }))),
+  ];
+}
+
+function assetCard(asset) {
+  const rendering = isRendering("variation", asset.name);
+  const count = asset.variations.length;
+  return h("div", { className: "card" },
+    picture(asset.media, words(asset.name)),
+    h("strong", { textContent: words(asset.name) }),
+    h("span", { className: "small muted", textContent: [asset.type, count > 1 && plural(count, "variation")].filter(Boolean).join(" · ") }),
+    h("p", { className: "small clamp", textContent: asset.description }),
+    failure("variation", asset.name),
+    h("div", { className: "row" }, rendering ? h("button", { textContent: "Rendering…", disabled: true })
+      : action(`${count ? "Regenerate" : "Generate"} · ~${money(view.asset_price)}`, `asset ${asset.type} ${asset.name}`,
+        () => generate({ kind: "asset", id: asset.name, asset_type: asset.type }, view.asset_price), { main: !count })));
+}
+
+function worldPage() {
+  return [
+    ...header(words(view.world), `${plural(view.assets.length, "asset")} · ${plural(view.pieces.length, "piece")} · ${money(view.spent_usd)} spent`,
+      () => open("view_world", {})),
+    h("p", { className: "small clamp", textContent: view.style }),
+    steps(view.next_steps),
+    view.pieces.length > 0 && h("h2", { textContent: "Pieces" }),
+    h("div", { className: "list" }, view.pieces.map((piece) => h("button", {
+      onclick: () => open("view_piece", { world: view.world, piece: piece.name }),
+      textContent: `${piece.title} · ${piece.type === "video" ? plural(piece.clip_count, "clip") : plural(piece.shot_count, "picture")}`,
+    }))),
+    view.assets.length > 0 && h("h2", { textContent: "Characters, locations and objects" }),
+    h("div", { className: "grid" }, view.assets.map(assetCard)),
+  ];
+}
+
+function checkNotes(check) {
+  if (!check) return h("p", { className: "small warn", textContent: "Check it before generating" });
+  const missing = (check.missing_assets ?? []).map((asset) => words(asset.name));
+  return [
+    check.text_leaves_out?.length ? h("p", { className: "small warn", textContent: "The text leaves out: " + check.text_leaves_out.join(", ") }) : null,
+    missing.length ? h("p", { className: "small warn", textContent: "Missing in the world: " + missing.join(", ") }) : null,
+    check.build_elsewhere?.length ? h("p", { className: "small muted", textContent: `${plural(check.build_elsewhere.length, "thing")} to add in the edit` }) : null,
+  ];
+}
+const checkButton = (unit, primary) => action("Check", `check ${unit.id}`,
+  () => call("check_piece", { world: view.world, piece: view.piece, ids: [unit.id] }), { main: primary });
+
+function clipCard(clip) {
+  const rendering = isRendering("video", clip.id);
+  const made = clip.video !== "none";
+  return h("div", { className: "card" },
+    picture(clip.media, `clip ${clip.number}`, { video: true, ratio: RATIOS[view.aspect_ratio] }),
+    h("strong", { textContent: `${clip.number}. ${clip.title}` }),
+    h("span", { className: "small muted", textContent: `${clip.seconds} s · ${plural(clip.shots.length, "shot")} · ${plural(clip.references.length, "reference")}` }),
+    clip.video === "out of date" && h("p", { className: "small warn", textContent: "Changed after this video was made" }),
+    clip.shots.length > 0 && checkNotes(clip.check),
+    failure("video", clip.id),
+    clip.shots.length > 0 && h("div", { className: "row" },
+      !clip.check && checkButton(clip, true),
+      rendering ? h("button", { textContent: "Rendering…", disabled: true })
+        : action(`${made ? "Regenerate" : "Generate"} · ${money(clip.price_usd)}`, `clip ${clip.id}`,
+          () => generate({ kind: "clip", id: clip.id }, clip.price_usd),
+          { main: Boolean(clip.check) && clip.video !== "current", disabled: !clip.check, title: clip.check ? "" : "Check it first" }),
+      made && !rendering && action("Review with Claude", `ask ${clip.id}`, () => ask(
+        `Look at clip ${clip.number} ("${clip.title}", id ${clip.id}) of ${view.piece} in the world ${view.world}. Compare it with its script and the designs, and tell me what to improve before I regenerate it.`))));
+}
+
+function shotCard(shot) {
+  const rendering = isRendering("frame", shot.id);
+  const made = shot.frame !== "none";
+  return h("div", { className: "card" },
+    picture(shot.media, `shot ${shot.number}`, { ratio: RATIOS[view.aspect_ratio] }),
+    h("p", { className: "small clamp" }, h("strong", { textContent: `${shot.number} ` }), shot.action),
+    shot.frame === "out of date" && h("p", { className: "small warn", textContent: "Changed after this frame was made" }),
+    shot.text_leaves_out?.length > 0 && h("p", { className: "small warn", textContent: "The text leaves out: " + shot.text_leaves_out.join(", ") }),
+    failure("frame", shot.id),
+    h("div", { className: "row" }, rendering ? h("button", { textContent: "Rendering…", disabled: true })
+      : action(`${made ? "Regenerate" : "Generate"} · ~${money(view.frame_price)}`, `frame ${shot.id}`,
+        () => generate({ kind: "frame", id: shot.id }, view.frame_price), { main: view.type === "still" && shot.frame !== "current" })));
+}
+
+let framesOpen = null;  // the person's choice; until then, open only when frames are the result, or exist
+function piecePage() {
+  const video = view.type === "video";
+  const shots = view.scenes.flatMap((scene) => scene.shots);
+  const done = video ? view.clips.filter((clip) => clip.video === "current").length : shots.filter((shot) => shot.frame === "current").length;
+  const total = video ? plural(view.clips.length, "clip") : plural(shots.length, "picture");
+  const problems = [...view.problems.map((problem) => `Line ${problem.line}: ${problem.message}`),
+    ...view.unknown_tags.map((tag) => `${tag.label} names ${tag.name}, which is not in the world`)];
+  const scenes = view.scenes.map((scene) => [
+    h("div", { className: "row spread" }, h("h2", { textContent: `${scene.number}. ${scene.heading}` }),
+      !video && scene.shots.length > 0 && checkButton(scene, false)),
+    !video && scene.shots.length > 0 && checkNotes(scene.check),
+    h("div", { className: "grid" }, scene.shots.map(shotCard)),
+  ]);
+  const frames = video && h("details", { open: framesOpen ?? shots.some((shot) => shot.media) },
+    h("summary", { textContent: "Key frames (optional): pictures that guide the clips" }), scenes);
+  if (frames) frames.ontoggle = () => { framesOpen = frames.open; };
+  return [
+    ...header(view.title, `${done} of ${total} up to date · ${view.aspect_ratio}`, () => open("view_world", { world: view.world })),
+    view.synopsis && h("p", { className: "small", textContent: view.synopsis }),
+    problems.length > 0 && h("div", { className: "warn" }, steps(problems)),
+    h("details", {}, h("summary", { textContent: "Script" }), h("pre", { textContent: view.script })),
+    video ? h("div", { className: "grid clips" }, view.clips.map(clipCard)) : scenes,
+    frames,
+  ];
+}
+
+function draw() {
+  const openScript = main.querySelector("details pre")?.parentElement.open;
+  const pages = { worlds: worldsPage, world: worldPage, piece: piecePage };
+  if (!view) { main.replaceChildren(h("p", { className: notice?.bad ? "bad" : "muted", textContent: notice?.text ?? "Loading…" })); return; }
+  main.replaceChildren(...pages[view.view]().flat(3).filter(Boolean));
+  if (openScript) main.querySelector("details pre").parentElement.open = true;
+}
+
+// --- the host ----------------------------------------------------------------------------
+
+function applyHost(context) {
+  if (context?.theme) document.documentElement.style.colorScheme = context.theme;
+  for (const [name, value] of Object.entries(context?.styles?.variables ?? {})) {
+    if (value) document.documentElement.style.setProperty(name, value);
+  }
+  const inset = context?.safeAreaInsets;
+  if (inset) document.body.style.padding = ["top", "right", "bottom", "left"].map((side) => `${16 + (inset[side] ?? 0)}px`).join(" ");
+}
+
+app.ontoolresult = (result) => {
+  if (result.isError) { notice = { text: result.content?.[0]?.text ?? "It failed.", bad: true }; draw(); return; }
+  show(result.structuredContent);
+};
+app.addEventListener("hostcontextchanged", applyHost);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && view) refresh(); });
+await app.connect();
+applyHost(app.getHostContext());
+</script>
+</body>
+</html>
