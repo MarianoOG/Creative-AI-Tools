@@ -37,7 +37,8 @@ first one made, until another is picked):
 
 Any variation can be regenerated, or all of them at once (the preferred image
 first), from the asset's current description and the
-reference images it was made with.
+reference images it was made with. Uploads added before an asset has an image
+wait on the asset (`references` in `world.json`) and go to its first one.
 
 - `prompt_manager.py`: prompt text (style presets, framing per type, location camera, reference clauses). No I/O.
 - `generation.py`: provider calls and writing files.

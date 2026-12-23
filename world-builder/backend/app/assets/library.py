@@ -39,9 +39,9 @@ def references_dir(world: str) -> Path:
     return world_dir(world) / REFERENCES_DIR
 
 
-def reference_files(world: str, variation: Dict) -> List[Path]:
-    """The uploads a variation was rendered with, those still on disk."""
-    return [path for name in variation["references"] if (path := references_dir(world) / name).is_file()]
+def reference_files(world: str, holder: Dict) -> List[Path]:
+    """The uploads of a variation (or of an asset with no image yet), those still on disk."""
+    return [path for name in holder["references"] if (path := references_dir(world) / name).is_file()]
 
 
 def variation_named(asset: Asset, name: Optional[str]) -> Optional[Dict]:
@@ -152,6 +152,26 @@ def put_variation(world: str, asset_type: str, name: str, variation: Dict) -> As
 
     _update(world, asset_type, name, change)
     return view_asset(world, asset_type, name)
+
+
+def reference_holder(asset: Asset) -> Dict:
+    """What holds the uploads of an asset's next main image: its preferred variation, or the asset until it has one."""
+    return variation_named(asset, asset["preferred"]) or asset
+
+
+def edit_references(world: str, asset_type: str, name: str, add: Optional[Path] = None,
+                    remove: Optional[str] = None) -> None:
+    """Add an upload (a file in ``references/``) to an asset's main image, or drop one. Files stay on disk."""
+    def change(asset: Asset) -> None:
+        holder = reference_holder(asset)
+        if remove is not None:
+            if remove not in holder["references"]:
+                raise ValueError(f"{name!r} has no reference called {remove!r}")
+            holder["references"] = [r for r in holder["references"] if r != remove]
+        if add is not None:
+            holder["references"] = [*holder["references"], add.name]
+
+    _update(world, asset_type, name, change)
 
 
 def remove_asset(world: str, asset_type: str, name: str) -> None:

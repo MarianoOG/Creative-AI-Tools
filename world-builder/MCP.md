@@ -18,36 +18,53 @@ play. It uses the same functions, files and API keys as the Streamlit UI, so bot
 \* Shows the app. `generate` starts nothing when its estimate is over the `budget_usd` you agreed to; a button in the
 app shows its price and spends it when clicked. Renders run in the background, up to eight at once.
 
-Only in the Streamlit UI: uploading reference images, and the zip exports. In the conversation, each clip has its own
+Only in the Streamlit UI: the zip exports. In the conversation, each clip has its own
 link or file path.
 
-## Install locally
+## The app
 
-Follow Setup in the [README](README.md) first.
+| Screen | What you can do in it |
+| --- | --- |
+| Worlds | Open a world |
+| World | See its style, next steps, spending, pieces and assets. Generate or regenerate an asset's image, with its price on the button. Add up to four reference images to an asset, or remove one |
+| Piece | Read the script, check each clip, generate key frames and clips, play a clip, and send it to Claude for a review |
 
-**Claude Desktop** starts the server itself. In Settings > Developer > Edit Config, add this with your own path, then
-restart Claude Desktop:
+![The list of worlds](screenshots/worlds.png)
 
-```json
-{
-  "mcpServers": {
-    "world-builder": {
-      "command": "/path/to/Creative-AI-Tools/world-builder/.venv/bin/python",
-      "args": ["-m", "app.connector"],
-      "env": { "PYTHONPATH": "/path/to/Creative-AI-Tools/world-builder/backend" }
-    }
-  }
-}
-```
+![A world, with a reference image added to the lantern](screenshots/world.png)
 
-**Claude Code** connects to the running backend (`uvicorn` or Docker). It reads the text; a terminal does not draw the app:
+![A piece, with one clip made and one to check](screenshots/piece.png)
+
+The pictures in these screenshots are placeholders, not renders.
+
+References are inspiration for the asset's main image: its next render uses them, and Claude can look at them. They go in
+with the button because an image attached to the chat cannot reach a tool.
+
+## Run it locally
+
+Follow Setup in the [README](README.md) first, and start the backend (`uvicorn` or Docker).
+
+**Claude Code** connects to it directly. It reads the text; a terminal does not draw the app:
 
 ```bash
 claude mcp add --transport http world-builder http://localhost:8000/mcp
 ```
 
-Claude Desktop's server is a process of its own: do not change the same world at the same time from it and from
-the Streamlit UI, as each only knows about its own saves and renders in progress.
+**The Claude apps** connect from Anthropic's servers, so they need a public address. While you try it, a tunnel such as
+[Cloudflare's](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/do-more-with-tunnels/trycloudflare/)
+gives one:
+
+```bash
+cloudflared tunnel --url http://localhost:8000    # terminal 1: prints an https://... address
+```
+
+```bash
+export PUBLIC_URL=https://the-address-it-printed MCP_API_KEY=$(openssl rand -hex 32)    # terminal 2, from backend/
+echo "$MCP_API_KEY"; uvicorn app.main:app
+```
+
+Then [add it to Claude](#add-it-to-claude). With the key set, the Streamlit UI cannot reach the backend: stop the tunnel and
+start the backend without the two variables to use it.
 
 ## Deploy to Google Cloud Run
 

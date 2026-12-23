@@ -317,12 +317,14 @@ def add_variation(
     if asset_type == "location" and asset["variations"] and not description.strip():
         raise HTTPException(422, "Describe what is different in this variation of the location.")
     # Held from the duplicate check until the render is saved, so two clicks never pay twice.
-    with rendering([(world, asset_type, name, slug)], f"{name!r}'s {slug!r} variation", world=world,
+    with rendering([(world, asset_type, name, slug)], f"{name} ({slug})", world=world,
                    kind="variation", unit=name):
         if library.variation_named(_asset(world, asset_type, name), slug) is not None:
             raise HTTPException(409, f"{name!r} already has a variation called {slug!r}.")
         with tempfile.TemporaryDirectory() as staging:
-            references = _stage_uploads(Path(staging), f"{name}-{slug}", uploads)
+            # An asset with no image yet may have uploads waiting for this one.
+            references = library.reference_files(world, asset) + _stage_uploads(
+                Path(staging), f"{name}-{slug}", uploads)
             return {"asset": _render_and_save(world, asset_type, name, slug, description.strip(), provider,
                                               references)}
 
@@ -351,5 +353,5 @@ def regenerate(body: Regenerate) -> Dict:
     variations = [library.variation_named(asset, variation_name) for variation_name in names]
     jobs = [(v["name"], v["description"], library.reference_files(body.world, v)) for v in variations]
     keys = [(body.world, body.asset_type, body.name, n) for n in names]
-    with rendering(keys, f"A variation of {body.name!r}", world=body.world, kind="variation", unit=body.name):
+    with rendering(keys, f"{body.name} ({body.variation or 'all variations'})", world=body.world, kind="variation", unit=body.name):
         return _render_many(body.world, body.asset_type, body.name, jobs, provider, anchor=first)

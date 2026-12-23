@@ -161,6 +161,10 @@ def _bootstrap(directory: Path) -> World:
     return world
 
 
+def _clean_references(raw: Dict) -> List[str]:
+    return [str(r) for r in raw.get("references", []) if str(r) and Path(str(r)).name == str(r)]
+
+
 def _clean_variation(raw: Dict) -> Optional[Dict]:
     name, image = slugify(str(raw.get("name", ""))), str(raw.get("image", ""))
     if not name or not image or Path(image).name != image:
@@ -170,7 +174,7 @@ def _clean_variation(raw: Dict) -> Optional[Dict]:
         "description": str(raw.get("description", "")),
         "provider": str(raw.get("provider", "")),
         "image": image,
-        "references": [str(r) for r in raw.get("references", []) if str(r) and Path(str(r)).name == str(r)],
+        "references": _clean_references(raw),
     }
 
 
@@ -198,6 +202,8 @@ def _clean_asset(raw: Dict) -> Optional[Dict]:
         "description": str(raw.get("description", "")),
         "preferred": preferred,
         "variations": variations,
+        # Uploads waiting for the first image, which then keeps them as its own.
+        "references": [] if variations else _clean_references(raw),
     }
 
 

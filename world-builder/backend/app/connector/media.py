@@ -21,6 +21,8 @@ from app.settings import resolve
 #: Raw bytes per tool result; base64 makes them a third longer.
 MAX_BYTES = 96_000
 THUMBNAIL_SIDE = 640
+#: The app shrinks an upload to this before sending it, so it fits in a tool call.
+REFERENCE_SIDE = 1024
 
 #: A contact sheet: frames spread over the whole clip, each with its time.
 SHEET_COLUMNS, SHEET_ROWS, SHEET_FRAME_WIDTH = 4, 3, 400

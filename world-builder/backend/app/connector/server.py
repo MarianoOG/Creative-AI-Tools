@@ -16,7 +16,9 @@ import functools
 import json
 import re
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
+from io import BytesIO
 from pathlib import Path
 from typing import Annotated, Any, Callable, Dict, List, Literal, Optional
 
@@ -26,16 +28,17 @@ from mcp.server.apps import Apps, ResourceCsp
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import CallToolResult, ImageContent, TextContent, ToolAnnotations
+from PIL import Image, UnidentifiedImageError
 from pydantic import BaseModel, Field
 
 from app.assets import costs, library, story
-from app.assets.generation import ASPECT_RATIOS, ASSET_PRICE_ESTIMATES, PRICE_ESTIMATES, PROVIDERS
+from app.assets.generation import ASPECT_RATIOS, ASSET_PRICE_ESTIMATES, MODELS, PRICE_ESTIMATES, PROVIDERS
 from app.assets.prompt_manager import ASSET_DIRS, STYLES
 from app.assets.worlds import list_worlds, slugify
 from app.connector import access, jobs, media
 from app.routers import assets as asset_routes, story as piece_routes, worlds as world_routes
 from app.routers.common import call, check_world
-from app.settings import resolve
+from app.settings import relative, resolve
 
 AssetType = Literal["character", "location", "object"]
 ImageModel = Literal[tuple(PROVIDERS)]  # type: ignore[valid-type]
@@ -59,8 +62,13 @@ Rules:
 person agreed to, never your own guess.
 - generate returns at once; wait_for_renders says when it is done. A clip takes several minutes.
 - After a render, look at it yourself and compare it with the script and the designs. Say honestly what is wrong.
+- The person adds reference images with a button in the app (an image attached to the chat cannot reach a tool). \
+Look at them (kind "reference") before describing the asset: they are inspiration, the description decides.
 - Read next_steps in view_piece to know what comes next.
 """
+
+#: Uploads per asset: what every image model takes.
+MAX_UPLOADS = min(model["max_references"] for model in MODELS.values())
 
 APP_URI = "ui://world-builder/app.html"
 
@@ -133,6 +141,8 @@ def _world_view(world: str) -> Dict:
         assets.append({
             "type": asset["asset_type"], "name": asset["name"], "description": asset["description"],
             "preferred": asset["preferred"], "variations": [v["name"] for v in asset["variations"]],
+            "references": [{"name": path.name, "media": _media(relative(path))}
+                           for path in library.reference_files(world, library.reference_holder(asset))],
             "used_in": asset["used_in"]["pieces"], "media": _media(preferred["path"] if preferred else None),
         })
     style = world_routes.get_style(world)["style"]
@@ -149,7 +159,7 @@ def _world_view(world: str) -> Dict:
         steps.append("Write the first piece (an episode).")
     return {
         "view": "world", "world": world, "style": style, "context": world_routes.get_context(world)["context"],
-        "assets": assets, "pieces": pieces, "spent_usd": round(costs.total(world), 2),
+        "assets": assets, "max_references": MAX_UPLOADS, "pieces": pieces, "spent_usd": round(costs.total(world), 2),
         "asset_price": _price(world, asset_routes.DEFAULT_PROVIDER, frame=False),
         "next_steps": steps, "rendering": jobs.rendering(world), "last_renders": jobs.results(world),
     }
@@ -525,18 +535,29 @@ def wait_for_renders(
                   "spent_usd": round(costs.total(world), 2)})
 
 
+class Seen(Target):
+    kind: Literal["asset", "reference", "frame", "clip"]
+
+
 @_tool
 def look(
     world: str,
-    targets: Annotated[List[Target], Field(min_length=1, max_length=4)],
+    targets: Annotated[List[Seen], Field(min_length=1, max_length=4)],
     piece: Annotated[Optional[str], Field(description="For frames and clips.")] = None,
 ) -> CallToolResult:
-    """See the images yourself, to judge them against the script and the designs: an asset's variation, a shot's frame,
-    or a clip as a contact sheet (12 frames in order, each with its time). Up to 4; fewer are sharper."""
+    """See the images yourself, to judge them against the script and the designs: an asset's variation, the
+    references the person added to an asset, a shot's frame, or a clip as a contact sheet (12 frames in order, each
+    with its time). Up to 4; fewer are sharper."""
     check_world(world)
     data = piece_routes.get_piece(world, piece) if piece else None
-    content: List[Any] = []
+    found: List[tuple[str, Optional[str]]] = []
     for target in targets:
+        if target.kind == "reference":
+            asset = _asset_target(world, target)
+            files = library.reference_files(world, library.reference_holder(asset))
+            found += [(f"Reference {number} of {asset['name']}", relative(file))
+                      for number, file in enumerate(files, 1)] or [(f"References of {asset['name']}", None)]
+            continue
         if target.kind == "asset":
             asset = library.view_asset(world, target.asset_type, _asset_target(world, target)["name"])
             variation = library.variation_named(asset, slugify(target.variation or "") or asset["preferred"])
@@ -549,10 +570,13 @@ def look(
         else:
             clip = story.find_clip(data, target.id)
             path, label = clip["video_path"], f"Clip {clip['number']}, {clip['duration']} s:\n{clip['text']}"
+        found.append((label, path))
+    content: List[Any] = []
+    for label, path in found:
         if not path:
-            content.append(TextContent(type="text", text=f"{label}\n(nothing generated yet)"))
+            content.append(TextContent(type="text", text=f"{label}\n(nothing here yet)"))
             continue
-        image = media.for_claude(media.media_file(path), media.MAX_BYTES // len(targets))
+        image = media.for_claude(media.media_file(path), media.MAX_BYTES // len(found))
         content += [TextContent(type="text", text=f"{label}\nFull size: {_file(path)}"),
                     ImageContent(type="image", data=base64.b64encode(image).decode(), mime_type="image/jpeg")]
     return CallToolResult(content=content)
@@ -583,6 +607,34 @@ def remove(
     else:
         asset_routes.remove(world, asset_type, slugify(name), variation if what == "variation" else None)
     return f"Removed the {what}."
+
+
+@apps.tool(resource_uri=APP_URI, visibility=["app"], title="Change an asset's references", annotations=WRITE)
+@_tool
+def edit_references(world: str, asset_type: AssetType, name: str, add: Optional[str] = None,
+                    remove: Optional[str] = None) -> CallToolResult:
+    """For the app only: add an uploaded image (base64) to an asset's references, or remove one by its name."""
+    check_world(world)
+    asset = library.get_asset(world, asset_type, name)
+    if asset is None:
+        raise ValueError(f"no {asset_type} called {name!r}")
+    # A render that ends saves the references it started with, over any change made meanwhile.
+    if any(job["kind"] == "variation" and job["unit"] == name for job in jobs.rendering(world)):
+        raise ValueError(f"{name!r} is rendering. Change its references when that is done.")
+    path = None
+    if add is not None:
+        if len(library.reference_files(world, library.reference_holder(asset))) >= MAX_UPLOADS:
+            raise ValueError(f"An asset takes at most {MAX_UPLOADS} references.")
+        try:
+            with Image.open(BytesIO(base64.b64decode(add, validate=True))) as image:
+                data = media.jpeg(image, media.REFERENCE_SIDE)
+        except (UnidentifiedImageError, Image.DecompressionBombError, OSError, ValueError) as exc:
+            raise ValueError("That file is not an image that can be read.") from exc
+        path = library.references_dir(world) / f"{uuid.uuid4().hex[:8]}-{name}-ref.jpg"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    library.edit_references(world, asset_type, name, add=path, remove=remove)
+    return _shown(_world_view(world), "Saved.")
 
 
 @apps.tool(resource_uri=APP_URI, visibility=["app"], title="Load a file for the app", annotations=READ)

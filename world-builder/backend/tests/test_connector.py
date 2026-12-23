@@ -224,3 +224,43 @@ def test_mcp_answers_over_http():
         assert {"view_world", "save_script", "check_piece", "generate", "look"} <= {tool["name"] for tool in tools}
         # With no key, a page on another site cannot reach it through a name that resolves to this computer.
         assert client.post("/mcp", json=body, headers={**headers, "host": "evil.example"}).status_code == 421
+
+
+def test_reference_images_reach_the_render(renders):
+    world = new_world()
+    text(use("save_assets", world=world, assets=[{"type": "object", "name": "lantern", "description": "Brass."}]))
+    asset = {"world": world, "asset_type": "object", "name": "lantern"}
+    lantern = {"kind": "asset", "id": "lantern", "asset_type": "object"}
+
+    def picture(colour):
+        buffer = io.BytesIO()
+        Image.new("RGBA", (1600, 800), colour).save(buffer, "PNG")
+        return base64.b64encode(buffer.getvalue()).decode()
+
+    def held():
+        return [ref["name"] for ref in use("view_world", world=world).structured_content["assets"][0]["references"]]
+
+    def render():
+        text(use("generate", world=world, targets=[lantern], budget_usd=1))
+        assert text(use("wait_for_renders", world=world, seconds=20))["done"][0]["error"] is None
+        return renders[-1].get("inputs", {}).get("referenceImages", [])
+
+    # Before there is an image they wait on the asset, and its first image keeps them.
+    added = use("edit_references", **asset, add=picture("red"))
+    assert not added.is_error and len(held()) == 1
+    seen = use("look", world=world, targets=[{**lantern, "kind": "reference"}])
+    image, = (block for block in seen.content if block.type == "image")
+    assert Image.open(io.BytesIO(base64.b64decode(image.data))).size == (1024, 512)
+    assert len(render()) == 1 and len(held()) == 1
+
+    # After it they belong to that image, for when it is regenerated.
+    use("edit_references", **asset, add=picture("blue"))
+    assert len(render()) == 2
+    first, second = held()
+    use("edit_references", **asset, remove=first)
+    assert held() == [second] and len(render()) == 1
+
+    assert "not an image" in refused(use("edit_references", **asset, add=base64.b64encode(b"text").decode()))
+    for _ in range(3):
+        assert not use("edit_references", **asset, add=picture("green")).is_error
+    assert "at most 4" in refused(use("edit_references", **asset, add=picture("green")))
