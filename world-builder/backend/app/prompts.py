@@ -66,20 +66,19 @@ STYLES = {
 
 _CHARACTER = (
     "Render this as a character turnaround reference sheet in a wide 3:1 panoramic layout. Pure solid white seamless "
-    "background. On the far left, draw a thin vertical height ruler in centimetres: 0 at the floor line, a tick every "
-    "10 cm and a number every 50 cm, ending just above the character. To its right, show exactly four panels of the "
+    "background. The far left column holds only the character's total height, always written, as one large bold black "
+    "number followed by cm, with no ruler, lines or ticks. To the right of the number, show exactly four panels of the "
     "same character in a single image, arranged in one horizontal row, left to right: a full-body front view, a "
     "full-body three-quarter view (turned about 45 degrees), a full-body back view, and on the far right a close-up "
     "detail of the face. The three full-body views show the character head to feet, standing upright in a neutral "
     "relaxed A-pose with the arms held slightly away from the torso and the legs straight; they share the same scale, "
-    "the same height and the same eye line. Measured on the ruler, their soles stand at 0 and the top of the head "
-    "reaches the character's described height (the variation's own height, if it gives one); if no height is "
-    "described, use a plausible one. No side profile view. The "
+    "the same height and the same eye line. The number is the character's described height (the variation's own "
+    "height, if it gives one); if no height is described, use a plausible one. No side profile view. The "
     "face close-up shows the head and the top of the shoulders, seen from the front with a neutral expression, drawn "
     "large enough to read the eyes, nose, mouth, skin, hair and any facial markings clearly, filling the full height "
     "of the image, and matches the face of the full-body views exactly. Leave clear white space between the four "
     "panels so none overlaps another. Even flat lighting with no cast shadow on the backdrop. No props, no "
-    "accessories beyond the described costume, no scenery, no text or labels other than the ruler's numbers, no "
+    "accessories beyond the described costume, no scenery, no text or labels other than the required height, no "
     "borders or panel frames.")
 
 _OBJECT = (
@@ -125,10 +124,10 @@ _LINES_ONLY = (
     "Describe the whole frame with black contour lines alone: depth and separation come from overlap, scale and "
     "line, never from tone, fill or shadow.")
 
-#: How the rulers of the character sheets are used where characters meet.
+#: How the heights written on the character sheets are used where characters meet.
 _HEIGHTS = (
-    "The ruler on a character's sheet gives its height in centimetres: size the characters relative to each other by "
-    "it, and never draw the ruler.")
+    "The number on a character's sheet is its total height: size the characters relative to each other by it, and "
+    "never draw the number.")
 
 #: What the attached images are for: inspiration for a new asset, the design to keep for everything else.
 _REFERENCES = {
