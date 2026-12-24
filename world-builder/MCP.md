@@ -11,7 +11,7 @@ keys as the Streamlit UI, so both show the same worlds.
 | Step | Tools | The check in that step |
 | --- | --- | --- |
 | World | `view_world`*, `save_world` | `next_steps` says what is missing |
-| Characters, locations, objects | `save_assets`, `generate`*, `look` | The assistant sees each image and corrects the description |
+| Characters, locations, objects | `save_assets`, `check_character`, `generate`*, `look` | What a character's text leaves out; the assistant sees each image and corrects the description |
 | Script | `save_script`, `view_piece`* | Syntax problems, and a question before removing a shot that has a frame |
 | Before paying | `check_piece`, `edit_piece` | What the text leaves out, missing assets, what to build in the edit |
 | Frames and clips | `generate`*, `wait_for_renders`, `look` | A clip needs a current check; the assistant sees 12 frames of it in one image |

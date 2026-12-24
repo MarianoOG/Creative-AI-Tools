@@ -19,6 +19,7 @@ def references(task: dict) -> list:
 def test_every_model_is_sent_its_sizes_and_settings(world, sent):
     expected = {
         "nano-banana": ("google:nano-banana@2.1", (3168, 1344), {"thinkingLevel": "high"}),
+        "nano-banana-3": ("google:gemini-nano-banana@3", (3061, 1312), {"thinkingLevel": "high"}),
         "gpt-image-sunburst": ("openai:gpt-image@2.6-sunburst", (3072, 1024), {"quality": "high"}),
         "gpt-image-flare": ("openai:gpt-image@2.6-flare", (3072, 1024), {"quality": "high"}),
         "flux-3-klein": ("bfl:flux@3-image-klein", (3072, 1024), None),
@@ -27,7 +28,19 @@ def test_every_model_is_sent_its_sizes_and_settings(world, sent):
         render(world, MARA, image_model=model)
         task = sent[-1]
         assert (task["model"], (task["width"], task["height"]), task.get("settings")) == (air, size, settings)
+    assert "height ruler" in sent[0]["positivePrompt"]
     assert "close-up detail of the face" in sent[0]["positivePrompt"] and "Flat ink." in sent[0]["positivePrompt"]
+
+
+def test_a_character_is_checked_before_it_is_drawn(world, monkeypatch):
+    monkeypatch.setattr(checks, "ask_jev", lambda state, questions: {
+        what: float("Older" in state["text"] if what == "resized" else "cm" in state["text"] or "eight" not in what)
+        for what in questions})
+    assert actions.check_character(world, "mara") == ["Height"]
+    assert actions.check_character(world, "mara", "A scarf.") == ["Height"]
+    assert actions.check_character(world, "mara", "Older.") == ["Height", "New height"]
+    actions.edit_asset(world, "character", "mara", "A girl, 140 cm tall.")
+    assert actions.check_character(world, "mara", "Older, 165 cm.") == []
 
 
 def test_a_location_starts_as_a_panorama_and_its_variations_follow_it(world, sent):

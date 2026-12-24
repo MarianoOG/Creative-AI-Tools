@@ -31,8 +31,8 @@ World Builder makes videos (or illustrated stills) in worlds with one visual sty
 
 Work in this order, and stop after each step to show the result and ask the person before going on:
 1. World: view_world, then save_world (style, context). Every render uses the style.
-2. Assets: save_assets (characters, locations, objects), generate their images, look at them, correct the \
-description, regenerate.
+2. Assets: save_assets (characters, locations, objects), check_character until nothing is left out, generate their \
+images, look at them, correct the description, regenerate.
 3. Script: write it with save_script, in Fountain. An episode is a "piece".
 4. Check: check_piece says what the text leaves out, which assets are missing and what to build in the edit. Fix \
 the script and check again until it is right: words are free, renders are not.
@@ -165,6 +165,16 @@ def save_assets(world: str, assets: list[AssetEdit]) -> str:
         except ValueError as error:
             failed.append(f"{asset.name}: {error}")
     return _text({"saved": saved, "failed": failed, "next_steps": actions.view_world(world)["next_steps"]})
+
+
+@tool("Check a character", WRITE)
+def check_character(
+    world: str, name: str,
+    change: Annotated[str, Field(description="For a new variation: what is different from the preferred image.")] = "",
+) -> str:
+    """Check a character, or a new variation of it, before paying for its image, nearly free: what the text leaves out,
+    such as the height, which the ruler on its sheet needs to keep characters in proportion to each other."""
+    return _text({"text_leaves_out": actions.check_character(world, name, change)})
 
 
 # --- the script -------------------------------------------------------------------------------------

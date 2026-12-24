@@ -7,7 +7,8 @@ import streamlit as st
 import api
 import ui
 
-SHAPES = {"location": "3:1 panorama", "character": "3:1 sheet with a face close-up", "object": "landscape"}
+SHAPES = {"location": "3:1 panorama", "character": "3:1 sheet with a height ruler and a face close-up",
+          "object": "landscape"}
 
 
 def details() -> None:
@@ -47,6 +48,22 @@ def variation_card(variation: dict) -> None:
                          lambda: ui.act(f"Removed **{label}**.", "remove", **target, variation=label))
 
 
+def checklist(change: str) -> None:
+    """What the character's saved description, and the change of a new variation, still have to say."""
+    text, state = (asset["description"], change), f"checked_{world}_{key}"
+    if st.button("Check details", icon=":material/fact_check:", key=f"check_{key}",
+                 help="Says what the saved description, and what is different, do not say yet. A few seconds, nearly "
+                      "free."):
+        with st.spinner("Checking the details..."):
+            left_out = ui.act("", "check_character", world=world, name=name, change=change)
+        if left_out is None:
+            st.rerun()
+        st.session_state[state] = text, {"text_leaves_out": left_out, "warnings": []}
+    checked, result = st.session_state.get(state, (None, None))
+    questions = options["character_checks"] + (options["variation_checks"] if change.strip() else [])
+    ui.show_check(result if checked == text else None, questions, "text")
+
+
 def new_variation() -> None:
     location, first = kind == "location", not asset["variations"]
     panorama = location and first
@@ -61,10 +78,12 @@ def new_variation() -> None:
         label = st.text_input("Variation name", placeholder="night" if location else "older", key=f"new_{key}")
         change = st.text_area("What is different" + " (optional)" * (not location), key=f"change_{key}",
                               placeholder="After dusk, lanterns lit, puddles from the rain." if location else
-                              "Twenty years older, grey fur, a walking stick.")
+                              "Twenty years older, 165 cm tall, grey fur, a walking stick.")
     uploads = st.file_uploader("Reference images (optional)", ["png", "jpg", "jpeg", "webp"], key=f"uploads_{key}",
                                accept_multiple_files=True,
                                help="Inspiration, never the art style. Kept, so a regenerate uses them again.")
+    if kind == "character":
+        checklist(change)
     ready = panorama or label.strip() and (change.strip() or not location)
     if st.button(f"Generate {'panorama' if panorama else 'variation'} · {price}", type="primary", disabled=not ready):
         files = [ui.act("", "add_reference", **target, image=base64.b64encode(upload.getvalue()).decode(), attach=False)

@@ -66,16 +66,21 @@ STYLES = {
 
 _CHARACTER = (
     "Render this as a character turnaround reference sheet in a wide 3:1 panoramic layout. Pure solid white seamless "
-    "background. Show exactly four panels of the same character in a single image, arranged in one horizontal row, "
-    "left to right: a full-body front view, a full-body three-quarter view (turned about 45 degrees), a full-body "
-    "back view, and on the far right a close-up detail of the face. The three full-body views show the character "
-    "head to feet, standing upright in a neutral relaxed A-pose with the arms held slightly away from the torso and "
-    "the legs straight; they share the same scale, the same height and the same eye line. No side profile view. The "
+    "background. On the far left, draw a thin vertical height ruler in centimetres: 0 at the floor line, a tick every "
+    "10 cm and a number every 50 cm, ending just above the character. To its right, show exactly four panels of the "
+    "same character in a single image, arranged in one horizontal row, left to right: a full-body front view, a "
+    "full-body three-quarter view (turned about 45 degrees), a full-body back view, and on the far right a close-up "
+    "detail of the face. The three full-body views show the character head to feet, standing upright in a neutral "
+    "relaxed A-pose with the arms held slightly away from the torso and the legs straight; they share the same scale, "
+    "the same height and the same eye line. Measured on the ruler, their soles stand at 0 and the top of the head "
+    "reaches the character's described height (the variation's own height, if it gives one); if no height is "
+    "described, use a plausible one. No side profile view. The "
     "face close-up shows the head and the top of the shoulders, seen from the front with a neutral expression, drawn "
     "large enough to read the eyes, nose, mouth, skin, hair and any facial markings clearly, filling the full height "
     "of the image, and matches the face of the full-body views exactly. Leave clear white space between the four "
     "panels so none overlaps another. Even flat lighting with no cast shadow on the backdrop. No props, no "
-    "accessories beyond the described costume, no scenery, no text, no labels, no borders or panel frames.")
+    "accessories beyond the described costume, no scenery, no text or labels other than the ruler's numbers, no "
+    "borders or panel frames.")
 
 _OBJECT = (
     "Render this as an object turnaround reference sheet. Pure solid white seamless background. Show exactly two "
@@ -119,6 +124,11 @@ _FRAME_END = (
 _LINES_ONLY = (
     "Describe the whole frame with black contour lines alone: depth and separation come from overlap, scale and "
     "line, never from tone, fill or shadow.")
+
+#: How the rulers of the character sheets are used where characters meet.
+_HEIGHTS = (
+    "The ruler on a character's sheet gives its height in centimetres: size the characters relative to each other by "
+    "it, and never draw the ruler.")
 
 #: What the attached images are for: inspiration for a new asset, the design to keep for everything else.
 _REFERENCES = {
@@ -164,7 +174,8 @@ _REFERENCES = {
         "The reference images are listed above in the order they are attached. They are the established designs of "
         "the characters, locations and objects in the scene, and they are fact, not inspiration: reproduce their "
         "identity, proportions, costume, materials and colour palette exactly. Character and object references are "
-        "turnaround sheets on white: draw each subject once, inside the scene, never as a sheet of views. Location "
+        "turnaround sheets on white: draw each subject once, inside the scene, never as a sheet of views. "
+        f"{_HEIGHTS} Location "
         "references are empty background plates of the place where the frame happens; a wide panoramic plate shows "
         "the whole place, so frame the shot on whichever part of it suits the action, as a camera standing in that "
         "place would see it, and never squeeze the whole panorama into the frame. The style is defined by the style "
@@ -174,10 +185,10 @@ _REFERENCES = {
 _VIDEO = (
     "Make one continuous video of the shots above, in their order, cutting from one shot to the next as the text "
     "goes. The reference images are fact, not inspiration: keep every character's, object's and place's design, "
-    "costumes and colours exactly as they show them, and keep the art style consistent in every frame. A key frame "
-    "shows how its shot looks; match it. Move the camera only as the text says; if it says nothing about the camera, "
-    "keep it still. Sound: no dialogue, no voices, no narration, no singing and no lip-sync; ambient sound and "
-    "effects only.")
+    "costumes and colours exactly as they show them, and keep the art style consistent in every frame. "
+    f"{_HEIGHTS} A key frame shows how its shot looks; match it. Move the camera only as the text says; "
+    "if it says nothing about the camera, keep it still. Sound: no dialogue, no voices, no narration, no singing and "
+    "no lip-sync; ambient sound and effects only.")
 
 #: What a frame is for, by type of piece.
 _PURPOSE = {

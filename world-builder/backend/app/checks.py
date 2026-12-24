@@ -1,4 +1,4 @@
-"""What two small, cheap models say about a clip or a scene before it is rendered.
+"""What two small, cheap models say about a clip, a scene or a character before it is rendered.
 
 - **Jev** (TypeSafe) answers yes/no questions: which characters, objects and location each shot shows (its tags), and
   what the text leaves out. It never says what to write.
@@ -32,6 +32,22 @@ FRAME_CHECKS = {
     "Camera angle": "Does the text say the camera angle (for example eye level, low angle, high angle, overhead)?",
     "Who or what is seen": "Does the text say who or what is seen?",
     "Emotion": "Does the text say how the characters feel, or what their faces or bodies express?",
+}
+_HEIGHT = "Does the text give the character's height as a measurement (for example 140 cm or 1.4 m)?"
+#: Asked of a character's description: what its sheet needs to be told.
+CHARACTER_CHECKS = {
+    "Height": _HEIGHT,
+    "Age and kind": "Does the text say what the character is (for example a girl, a robot, a fox) and roughly how old?",
+    "Build": "Does the text describe the character's build or body proportions (for example slim, stocky, long legs)?",
+    "Face": "Does the text describe the character's face (for example its eyes, nose, skin or markings)?",
+    "Hair or fur": "Does the text describe the character's hair or fur, or say that it has none?",
+    "Clothing": "Does the text say what the character wears, or that it wears nothing?",
+    "Colours": "Does the text name the colours of the character's main parts or clothes?",
+}
+#: Asked of what a variation changes.
+VARIATION_CHECKS = {
+    "What changes": "Does the text name something visible that is different, such as clothes, hair, age or an injury?",
+    "New height": _HEIGHT,
 }
 #: What can be built outside, as the pages name it.
 BUILD_ELSEWHERE = {"voice_over": "Voice-over", "on_screen_text": "On-screen text", "motion_graphics": "Motion graphics",
@@ -108,6 +124,17 @@ def _left_out(text: str, checks: dict) -> list[str]:
     answers = ask_jev({"text": text}, {what: {"type": "noul", "instructions": question}
                                        for what, question in checks.items()})
     return [what for what in checks if answers[what] < YES]
+
+
+def character_left_out(description: str, change: str) -> list[str]:
+    """What a character's description leaves out and, for a new variation, what its ``change`` does."""
+    left_out = _left_out(description, CHARACTER_CHECKS)
+    if change.strip():
+        resized = "Does the text change the character's age, size or species?"
+        missing = _left_out(change, VARIATION_CHECKS | {"resized": resized})
+        left_out += [what for what in missing if what in VARIATION_CHECKS
+                     and not (what == "New height" and "resized" in missing)]  # same size, same height
+    return left_out
 
 
 def tag_and_question(world: dict, scenes: list[dict], text: str | None) -> dict:

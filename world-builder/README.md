@@ -7,7 +7,7 @@ Build **worlds** with one visual style (characters, locations, objects), then wr
   made from the images of what is tagged in it and optional key frames.
 - A **still** piece (an illustrated book, slides) is one picture per shot.
 
-Images come from GPT-Image-2.6, Nano Banana 2.1 or FLUX 3, and clips from MAGI-2, all through Runware. Before a render, a
+Images come from GPT-Image-2.6, Nano Banana 2.1 or 3, or FLUX 3, and clips from MAGI-2, all through Runware. Before a render, a
 **Check** tags the shots, says what the text leaves out (TypeSafe's Jev), and lists missing assets and what to make
 elsewhere, such as music or on-screen text (Gemini).
 
@@ -16,7 +16,7 @@ elsewhere, such as music or on-screen text (Gemini).
 | Page | What you do there |
 | --- | --- |
 | World | Create assets and pieces, see what the world has spent |
-| Asset | Generate an asset's variations, from its description and your reference images, and pick the preferred one |
+| Asset | Check that a character's text says all its sheet needs (such as its height, for the ruler), generate an asset's variations from its description and your reference images, and pick the preferred one |
 | Script | Write the screenplay, preview it, see its problems, restore an older version |
 | Storyboard | Tag shots, generate frames, export them. In a still piece, check each scene |
 | Video | Set each clip's length and references, check it, generate it, export the clips |
@@ -27,7 +27,7 @@ elsewhere, such as music or on-screen text (Gemini).
 ![Storyboard](screenshots/page-storyboard.png)
 ![Video](screenshots/page-video.png)
 
-The pictures in these screenshots are placeholders, not renders.
+The pictures in these screenshots are placeholders, not renders, except the character sheet on the Asset page.
 
 An AI assistant can do the same work in a conversation: see [MCP.md](MCP.md), which also covers Google Cloud Run.
 
