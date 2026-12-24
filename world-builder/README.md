@@ -21,14 +21,6 @@ elsewhere, such as music or on-screen text (Gemini).
 | Storyboard | Tag shots, generate frames, export them. In a still piece, check each scene |
 | Video | Set each clip's length and references, check it, generate it, export the clips |
 
-![World](screenshots/page-world.png)
-![Asset](screenshots/page-asset.png)
-![Script](screenshots/page-script.png)
-![Storyboard](screenshots/page-storyboard.png)
-![Video](screenshots/page-video.png)
-
-The pictures in these screenshots are placeholders, not renders, except the character sheet on the Asset page.
-
 An AI assistant can do the same work in a conversation: see [MCP.md](MCP.md), which also covers Google Cloud Run.
 
 ## Run it

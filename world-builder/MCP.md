@@ -31,14 +31,6 @@ link or file path.
 | World | See its style, next steps, spending, pieces and assets. Generate or regenerate an asset's image, with its price on the button. Add up to four reference images to an asset, or remove one |
 | Piece | Read the script, check each clip, generate key frames and clips, play a clip, and ask for a review of it in the chat |
 
-![The list of worlds](screenshots/worlds.png)
-
-![A world, with a reference image added to the lantern](screenshots/world.png)
-
-![A piece, with one clip made and one to check](screenshots/piece.png)
-
-The pictures in these screenshots are placeholders, not renders.
-
 References are inspiration for the asset's main image: its next render uses them, and the assistant can look at them. They go in
 with the button because an image attached to the chat cannot reach a tool.
 
