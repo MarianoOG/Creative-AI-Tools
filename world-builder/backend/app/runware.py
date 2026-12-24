@@ -48,8 +48,8 @@ MODELS = {
                   "1K": _sizes((1376, 768), (1024, 1024), (1584, 672))},
         "settings": {"2K": {"thinkingLevel": "high"}, "1K": {"thinkingLevel": "high"}}},
     "nano-banana-3": {
-        "air": "google:gemini-nano-banana@3", "max_references": 14, "price": {"2K": 0.093, "1K": 0.075},
-        "label": "Nano Banana 3 (~$0.08-0.09/image)",
+        "air": "google:gemini-nano-banana@3", "max_references": 14, "price": {"2K": 0.08, "1K": 0.07},
+        "label": "Nano Banana 3 (~$0.07-0.08/image)",
         "sizes": {"2K": _sizes((2720, 1530), (2048, 2048), (3061, 1312)),
                   "1K": _sizes((1344, 756), (1024, 1024), (1493, 640))},
         "settings": {"2K": {"thinkingLevel": "high"}, "1K": {"thinkingLevel": "high"}}},
