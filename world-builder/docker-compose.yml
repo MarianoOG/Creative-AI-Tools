@@ -6,7 +6,7 @@ services:
       DATA_DIR: /data
     volumes:
       - ../data:/data
-    # Bound to localhost: the API has no auth and can spend money.
+    # Bound to localhost: without MCP_API_KEY the API is open, and it can spend money.
     ports:
       - "127.0.0.1:8000:8000"
     # A stop waits for in-flight renders that are already paid for.
@@ -25,6 +25,7 @@ services:
     build: ./frontend
     environment:
       BACKEND_URL: http://backend:8000
+      MCP_API_KEY: ${MCP_API_KEY:-}
       DATA_DIR: /data
     volumes:
       # Read-only: every write goes through the backend.

@@ -1,0 +1,129 @@
+/* What .streamlit/config.toml cannot set. Blue marks what is chosen (the current page, the picked view); amber marks
+   the page's one main action (Streamlit's primary button). */
+
+/* Primary buttons: amber with dark text, which Streamlit would draw in white. */
+[data-testid^="stBaseButton-primary"]:not(:disabled),
+[data-testid="stPopoverButton"][kind="primary"]:not(:disabled) {
+    background-color: #f59e0b;
+    border-color: #f59e0b;
+}
+[data-testid^="stBaseButton-primary"]:not(:disabled),
+[data-testid="stPopoverButton"][kind="primary"]:not(:disabled),
+[data-testid="stPopoverButton"][kind="primary"]:not(:disabled) * {
+    color: #0e0e10;
+}
+[data-testid^="stBaseButton-primary"]:not(:disabled):hover,
+[data-testid="stPopoverButton"][kind="primary"]:not(:disabled):hover {
+    box-shadow: 0 10px 28px -12px rgba(245, 158, 11, 0.7), -10px -10px 28px -14px rgba(0, 149, 255, 0.45);
+}
+[data-testid^="stBaseButton-primary"]:focus-visible,
+[data-testid="stPopoverButton"][kind="primary"]:focus-visible,
+[data-baseweb="button-group"] > button:focus-visible {
+    outline: 2px solid #61b0fe;
+    outline-offset: 2px;
+}
+
+/* Every button gives while pressed, and springs back. */
+[data-testid^="stBaseButton"], [data-testid="stPopoverButton"] {
+    transition: background-color 200ms, border-color 200ms, color 200ms, box-shadow 200ms,
+                transform 240ms cubic-bezier(0.34, 1.3, 0.64, 1);
+}
+[data-testid^="stBaseButton"]:active:not(:disabled), [data-testid="stPopoverButton"]:active:not(:disabled) {
+    transform: scale(0.97);
+    transition-duration: 80ms;
+}
+
+/* A segmented control (the view picker) is a row of underlined tabs. */
+[data-baseweb="button-group"][role="radiogroup"] {
+    gap: 24px;
+    width: auto;
+}
+[data-baseweb="button-group"][role="radiogroup"] > button {
+    min-height: 36px;
+    margin: 0;
+    padding: 0;
+    background-color: transparent !important;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+}
+[data-baseweb="button-group"][role="radiogroup"] > button * { color: #8e8e96; }
+[data-baseweb="button-group"][role="radiogroup"] > button:hover * { color: #ededee; }
+[data-baseweb="button-group"][role="radiogroup"] > button[data-testid$="Active"] { box-shadow: inset 0 -2px 0 #0095ff; }
+[data-baseweb="button-group"][role="radiogroup"] > button[data-testid$="Active"] * {
+    color: #61b0fe;
+    font-weight: 600;
+}
+
+/* The current page in the sidebar. */
+[data-testid="stSidebarNavLink"][aria-current="page"] {
+    background-color: rgba(0, 149, 255, 0.14);
+    box-shadow: inset 0 0 0 1px rgba(97, 176, 254, 0.55);
+    animation: settle 240ms cubic-bezier(0.34, 1.3, 0.64, 1);
+}
+[data-testid="stSidebarNavLink"][aria-current="page"] span { color: #61b0fe; }
+@keyframes settle { from { transform: scale(0.97); } }
+
+/* Dark text on a picked tag's blue: white is too faint on it. */
+[data-baseweb="tag"] span, [data-baseweb="tag"] svg { color: #0e0e10; }
+
+/* The top bar (ui.top_bar) stays under Streamlit's header as the page scrolls. Its wrapper is what sticks; the band
+   above it hides what scrolls past. */
+.stMainBlockContainer { padding-top: 3.5rem; }
+[data-testid="stLayoutWrapper"]:has(> .st-key-top_bar) {
+    position: sticky;
+    top: 3.75rem;
+    z-index: 99;
+}
+[data-testid="stLayoutWrapper"]:has(> .st-key-top_bar)::before {
+    content: "";
+    position: absolute;
+    inset: auto 0 100% 0;
+    height: 4rem;
+    background-color: #0e0e10;
+}
+.st-key-top_bar {
+    background-color: #0e0e10;
+    padding: 0.5rem 0;
+    border-bottom: 1px solid #2c2c30;
+}
+
+/* New world and the settings gear: one line, equally tall. */
+.st-key-world_actions button { height: 2.5rem; }
+.st-key-world_actions button p, .st-key-top_bar button p { white-space: nowrap; }
+
+/* A tile's image, and a piece card's synopsis: always three lines tall, so the cards line up. */
+.tile { width: 100%; border-radius: 0.5rem; display: block; }
+.synopsis {
+    display: -webkit-box;
+    -webkit-line-clamp: 3;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    height: 4.5em;
+    line-height: 1.5;
+    margin-bottom: 0.5rem;
+}
+
+/* The Script page: a screenplay is monospaced, in the editor and in the preview. */
+.st-key-editor textarea, .fountain {
+    font-family: "Courier Prime", "Courier New", monospace;
+    font-size: 15px;
+    line-height: 1.5;
+}
+.fountain { padding: 16px 24px; }
+.fountain p { margin: 0 0 12px; white-space: pre-wrap; }
+.fountain .title, .fountain .title_field, .fountain .centered { text-align: center; }
+.fountain .title { margin-top: 8px; }
+.fountain .title, .fountain .heading { font-weight: bold; }
+.fountain .title, .fountain .heading, .fountain .character, .fountain .transition { text-transform: uppercase; }
+.fountain .heading { margin-top: 24px; }
+.fountain .title_field, .fountain .synopsis, .fountain .section { opacity: 0.6; }
+.fountain .synopsis { font-style: italic; }
+.fountain .character { margin: 12px 0 0 38%; }
+.fountain .parenthetical { margin: 0 0 0 31%; }
+.fountain .dialogue { margin: 0 20% 12px 22%; }
+.fountain .transition { text-align: right; }
+
+@media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+}

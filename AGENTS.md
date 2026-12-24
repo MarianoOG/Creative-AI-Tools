@@ -14,6 +14,14 @@ This repository is public. It holds AI tools for visual creative media (images a
 - Each plugin has its own folder, `.claude-plugin/plugin.json`, a README, and an entry in `.claude-plugin/marketplace.json`.
 - No `version` field in `plugin.json`: updates track commits.
 
+## Screenshots
+
+A change to a user interface comes with screenshots of every screen it changes, taken from the running app:
+
+- Keep the current ones in the tool's `screenshots/` folder, replaced rather than added to, and show them in its docs.
+- Put them in the pull request, and show them to the person who asked for the change.
+- Use made-up content only. If a picture in them is a placeholder and not a real render, say so.
+
 ## Writing
 
 Documents here follow the same rules as any document an agent reads: one purpose per document, one place per fact, facts in references and steps in skills, no attribution and no temporary state.
