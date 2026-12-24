@@ -67,8 +67,8 @@ export PUBLIC_URL=https://the-address-it-printed MCP_API_KEY=$(openssl rand -hex
 echo "$MCP_API_KEY"; uvicorn app.main:app
 ```
 
-Then [connect to it](#connect-with-the-key). With the key set, the Streamlit UI cannot reach the backend: stop the tunnel and
-start the backend without the two variables to use it.
+Then [connect to it](#connect-with-the-key). To use the Streamlit UI at the same time, start it with the same
+`MCP_API_KEY`.
 
 ## Connect with the key
 
@@ -172,8 +172,8 @@ image, runs the tests in it, and deploys it; if a test fails, the service stays 
 progress: merge backend changes when nothing is rendering. Check it:
 
 ```bash
-curl -s -o /dev/null -w '%{http_code}\n' $PUBLIC_URL/worlds                             # 401
-curl -s -H "x-api-key: $MCP_API_KEY" $PUBLIC_URL/worlds                                 # your worlds
+curl -X POST $PUBLIC_URL/api/list_worlds                                    # Missing or wrong API key
+curl -X POST $PUBLIC_URL/api/list_worlds -H "x-api-key: $MCP_API_KEY"       # your worlds
 ```
 
 Why the service has these options:
@@ -195,13 +195,3 @@ gcloud storage rsync -r gs://$BUCKET/assets data/assets     # down, for example 
 ```
 
 Each copies one side over the other and does not merge: work on a world in one place at a time.
-
-## How it is built
-
-`backend/app/connector/`:
-
-- `server.py`: the tools, over the HTTP API's own functions.
-- `jobs.py`: renders in the background, because AI apps end a tool call after a few minutes or less.
-- `media.py`: images small enough for a tool result, contact sheets, and files by link or in pieces.
-- `access.py`: the key, and the signed links (one file, for up to a day) that images and videos use.
-- `app.html`: the MCP app, with `ext-apps.js` (the official MCP Apps client, vendored) put inside it when served.

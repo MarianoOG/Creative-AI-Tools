@@ -137,11 +137,6 @@ function action(label, id, work, { main: primary = false, disabled = false, titl
   });
 }
 
-const generate = (target, price) => call("generate", {
-  world: view.world, targets: [target], budget_usd: Math.ceil(price * 1000) / 1000,
-  ...(view.piece ? { piece: view.piece } : {}),
-});
-
 /** Ask the assistant in the conversation; the person still agrees to the message there. */
 async function ask(text) {
   const { isError } = await app.sendMessage({ role: "user", content: [{ type: "text", text }] });
@@ -200,7 +195,7 @@ function picture(media, alt, { video = false, ratio = "" } = {}) {
 
 // --- reference images ---------------------------------------------------------------
 
-const REFERENCE_SIDE = 1024, REFERENCE_CHARACTERS = 128000;  // what the server keeps, and what fits in a tool call
+const REFERENCE_SIDE = 1024, REFERENCE_CHARACTERS = 128000;  // what fits in a tool call
 
 /** An image file as a small JPEG in base64. */
 async function shrink(file) {
@@ -217,141 +212,135 @@ async function shrink(file) {
   }
 }
 
-const editReferences = (asset, change) => call("edit_references", { world: view.world, asset_type: asset.type, name: asset.name, ...change });
-
-function references(asset, rendering) {
+/** An asset's references, each with a button that removes it, and the button that adds one. */
+function references(asset) {
   const id = `references ${asset.type} ${asset.name}`;
-  const locked = busy.has(id) || Boolean(rendering);
-  return [
-    asset.references.length > 0 && h("div", { className: "references" }, asset.references.map((reference, index) => {
+  const locked = busy.has(id) || Boolean(isRendering("asset", asset.name));
+  const edit = (change) => call("edit_references", { world: view.world, asset_type: asset.type, name: asset.name, ...change });
+  const pick = () => {
+    const input = document.getElementById("file");
+    input.value = "";
+    input.onchange = () => input.files[0] && run(id, async () => edit({ add: await shrink(input.files[0]) }));
+    input.click();
+  };
+  return {
+    list: h("div", { className: "references" }, asset.references.map((reference, index) => {
       const label = `Remove reference ${index + 1} of ${words(asset.name)}`;
       const image = h("img", { alt: "" });
       thumbnail(reference.media).then((src) => { image.src = src; }, () => {});
-      return h("button", { title: label, ariaLabel: label, disabled: locked,
-        onclick: () => run(id, () => editReferences(asset, { remove: reference.name })) }, image, h("span", { textContent: "×" }));
+      return h("button", { title: label, ariaLabel: label, disabled: locked, onclick: () => run(id, () => edit({ remove: reference.name })) },
+        image, h("span", { textContent: "×" }));
     })),
-    asset.references.length < view.max_references && h("button", {
-      textContent: busy.has(id) ? "Working…" : "Add reference", disabled: locked,
-      title: "An image to take inspiration from. The next image uses it.",
-      onclick: () => {
-        const input = document.getElementById("file");
-        input.value = "";
-        input.onchange = () => input.files[0] && run(id, async () => editReferences(asset, { add: await shrink(input.files[0]) }));
-        input.click();
-      },
-    }),
-  ];
+    add: asset.references.length < view.max_references && h("button", { textContent: busy.has(id) ? "Working…" : "Add reference",
+      disabled: locked, title: "An image to take inspiration from. The next image uses it.", onclick: pick }),
+  };
 }
 
 // --- pages ---------------------------------------------------------------------------
 
 const RATIOS = { landscape: "16 / 9", square: "1", portrait: "9 / 16", panorama: "21 / 9" };
-const steps = (list) => list?.length ? h("ul", { className: "small" }, list.map((step) => h("li", { textContent: step }))) : null;
+const muted = (text) => h("p", { className: "small muted", textContent: text });
+const warning = (text) => h("p", { className: "small warn", textContent: text });
+const steps = (list) => list.length > 0 && h("ul", { className: "small" }, list.map((step) => h("li", { textContent: step })));
 const isRendering = (kind, unit) => view.rendering.find((render) => render.kind === kind && render.unit === unit);
-const failure = (kind, unit) => {
+
+/** The button that renders ``target``, with its price. */
+function renderButton(target, made, price, options) {
+  if (isRendering(target.kind, target.id)) return h("button", { textContent: "Rendering…", disabled: true });
+  return action(`${made ? "Regenerate" : "Generate"} · ${money(price)}`, `render ${JSON.stringify(target)}`, () => call("generate", {
+    world: view.world, targets: [target], budget_usd: Math.ceil(price * 1000) / 1000, ...(view.piece ? { piece: view.piece } : {}),
+  }), options);
+}
+function failure(kind, unit) {
   const last = view.last_renders.find((render) => render.kind === kind && render.unit === unit);
-  return last?.error ? h("p", { className: "small bad", textContent: `Last render failed: ${last.error}` }) : null;
-};
+  return last?.error && h("p", { className: "small bad", textContent: `Last render failed: ${last.error}` });
+}
 
 function header(title, detail, back) {
   return [
     h("div", { className: "row spread" },
       h("div", { className: "row" }, back && h("button", { textContent: "‹", ariaLabel: "Back", onclick: back }),
-        h("div", {}, h("h1", { textContent: title }), h("p", { className: "small muted", textContent: detail }))),
+        h("div", {}, h("h1", { textContent: title }), muted(detail))),
       h("button", { textContent: "Refresh", onclick: refresh })),
     notice && h("p", { className: notice.bad ? "bad" : "muted", textContent: notice.text, role: "status" }),
-    view.rendering?.length ? h("p", { className: "small", role: "status", textContent: "Rendering now: "
-      + view.rendering.map((render) => render.what + (render.queued ? " (waiting)" : "")).join(" · ") }) : null,
+    view.rendering?.length > 0 && h("p", { className: "small", role: "status", textContent: "Rendering now: "
+      + view.rendering.map((render) => render.what + (render.seconds === null ? " (waiting)" : "")).join(" · ") }),
   ];
 }
+const list = (items, label, onclick) => h("div", { className: "list" },
+  items.map((item) => h("button", { textContent: label(item), onclick: () => onclick(item) })));
 
-function worldsPage() {
-  return [
-    ...header("Worlds", "Pick one, or ask for a new one in the chat"),
-    h("div", { className: "list" }, view.worlds.map((world) => h("button", {
-      onclick: () => open("view_world", { world: world.name }),
-      textContent: `${words(world.name)} · ${plural(world.asset_count, "asset")}, ${plural(world.piece_count, "piece")}`,
-    }))),
-  ];
-}
+const worldsPage = () => [
+  header("Worlds", "Pick one, or ask for a new one in the chat"),
+  list(view.worlds, (world) => `${words(world.name)} · ${plural(world.asset_count, "asset")}, ${plural(world.piece_count, "piece")}`,
+    (world) => open("view_world", { world: world.name })),
+];
 
 function assetCard(asset) {
-  const rendering = isRendering("variation", asset.name);
-  const count = asset.variations.length;
-  const [thumbs, add] = references(asset, rendering);
+  const count = asset.variations.length, reference = references(asset);
   return h("div", { className: "card" },
     picture(asset.media, words(asset.name)),
     h("strong", { textContent: words(asset.name) }),
-    h("span", { className: "small muted", textContent: [asset.type, count > 1 && plural(count, "variation")].filter(Boolean).join(" · ") }),
+    muted(asset.type + (count > 1 ? ` · ${plural(count, "variation")}` : "")),
     h("p", { className: "small clamp", textContent: asset.description }),
-    failure("variation", asset.name),
-    thumbs,
-    h("div", { className: "row" }, rendering ? h("button", { textContent: "Rendering…", disabled: true })
-      : action(`${count ? "Regenerate" : "Generate"} · ~${money(view.asset_price)}`, `asset ${asset.type} ${asset.name}`,
-        () => generate({ kind: "asset", id: asset.name, asset_type: asset.type }, view.asset_price), { main: !count }), add));
+    failure("asset", asset.name),
+    reference.list,
+    h("div", { className: "row" },
+      renderButton({ kind: "asset", id: asset.name, asset_type: asset.type }, count, view.asset_price, { main: !count }), reference.add));
 }
 
-function worldPage() {
-  return [
-    ...header(words(view.world), `${plural(view.assets.length, "asset")} · ${plural(view.pieces.length, "piece")} · ${money(view.spent_usd)} spent`,
-      () => open("view_world", {})),
-    h("p", { className: "small clamp", textContent: view.style }),
-    steps(view.next_steps),
-    view.pieces.length > 0 && h("h2", { textContent: "Pieces" }),
-    h("div", { className: "list" }, view.pieces.map((piece) => h("button", {
-      onclick: () => open("view_piece", { world: view.world, piece: piece.name }),
-      textContent: `${piece.title} · ${piece.type === "video" ? plural(piece.clip_count, "clip") : plural(piece.shot_count, "picture")}`,
-    }))),
-    view.assets.length > 0 && h("h2", { textContent: "Characters, locations and objects" }),
-    h("div", { className: "grid" }, view.assets.map(assetCard)),
-  ];
-}
+const worldPage = () => [
+  header(words(view.world), `${plural(view.assets.length, "asset")} · ${plural(view.pieces.length, "piece")} · ${money(view.spent_usd)} spent`,
+    () => open("view_world", {})),
+  h("p", { className: "small clamp", textContent: view.style }),
+  steps(view.next_steps),
+  view.pieces.length > 0 && h("h2", { textContent: "Pieces" }),
+  list(view.pieces, (piece) => `${piece.title} · ${piece.type === "video" ? plural(piece.clip_count, "clip") : plural(piece.shot_count, "picture")}`,
+    (piece) => open("view_piece", { world: view.world, piece: piece.name })),
+  view.assets.length > 0 && h("h2", { textContent: "Characters, locations and objects" }),
+  h("div", { className: "grid" }, view.assets.map(assetCard)),
+];
 
+const leftOut = (questions) => questions?.length > 0 && warning("The text leaves out: " + questions.join(", "));
 function checkNotes(check) {
-  if (!check) return h("p", { className: "small warn", textContent: "Check it before generating" });
-  const missing = (check.missing_assets ?? []).map((asset) => words(asset.name));
+  if (!check) return warning("Check it before generating");
+  const missing = check.missing_assets ?? [], elsewhere = check.build_elsewhere ?? [];
   return [
-    check.text_leaves_out?.length ? h("p", { className: "small warn", textContent: "The text leaves out: " + check.text_leaves_out.join(", ") }) : null,
-    missing.length ? h("p", { className: "small warn", textContent: "Missing in the world: " + missing.join(", ") }) : null,
-    check.build_elsewhere?.length ? h("p", { className: "small muted", textContent: `${plural(check.build_elsewhere.length, "thing")} to add in the edit` }) : null,
+    leftOut(check.text_leaves_out),
+    missing.length > 0 && warning("Missing in the world: " + missing.map((asset) => words(asset.name)).join(", ")),
+    elsewhere.length > 0 && muted(`${plural(elsewhere.length, "thing")} to add in the edit`),
+    check.warnings.map(warning),
   ];
 }
-const checkButton = (unit, primary) => action("Check", `check ${unit.id}`,
-  () => call("check_piece", { world: view.world, piece: view.piece, ids: [unit.id] }), { main: primary });
+const checkButton = (unit, main) => action("Check", `check ${unit.id}`,
+  () => call("check_piece", { world: view.world, piece: view.piece, ids: [unit.id] }), { main });
 
 function clipCard(clip) {
-  const rendering = isRendering("video", clip.id);
-  const made = clip.video !== "none";
+  const checked = Boolean(clip.check);
   return h("div", { className: "card" },
     picture(clip.media, `clip ${clip.number}`, { video: true, ratio: RATIOS[view.aspect_ratio] }),
     h("strong", { textContent: `${clip.number}. ${clip.title}` }),
-    h("span", { className: "small muted", textContent: `${clip.seconds} s · ${plural(clip.shots.length, "shot")} · ${plural(clip.references.length, "reference")}` }),
-    clip.video === "out of date" && h("p", { className: "small warn", textContent: "Changed after this video was made" }),
-    clip.shots.length > 0 && checkNotes(clip.check),
-    failure("video", clip.id),
-    clip.shots.length > 0 && h("div", { className: "row" },
-      !clip.check && checkButton(clip, true),
-      rendering ? h("button", { textContent: "Rendering…", disabled: true })
-        : action(`${made ? "Regenerate" : "Generate"} · ${money(clip.price_usd)}`, `clip ${clip.id}`,
-          () => generate({ kind: "clip", id: clip.id }, clip.price_usd),
-          { main: Boolean(clip.check) && clip.video !== "current", disabled: !clip.check, title: clip.check ? "" : "Check it first" }),
-      made && !rendering && action("Review in chat", `ask ${clip.id}`, () => ask(
-        `Look at clip ${clip.number} ("${clip.title}", id ${clip.id}) of ${view.piece} in the world ${view.world}. Compare it with its script and the designs, and tell me what to improve before I regenerate it.`))));
+    muted(`${clip.seconds} s · ${plural(clip.shots.length, "shot")} · ${plural(clip.references.length, "reference")}`),
+    clip.video === "out of date" && warning("Changed after this video was made"),
+    clip.shots.length > 0 && [
+      checkNotes(clip.check),
+      failure("clip", clip.id),
+      h("div", { className: "row" },
+        !checked && checkButton(clip, true),
+        renderButton({ kind: "clip", id: clip.id }, clip.media, clip.price_usd,
+          { main: checked && clip.video !== "current", disabled: !checked, title: checked ? "" : "Check it first" }),
+        clip.media && action("Review in chat", `ask ${clip.id}`, () => ask(
+          `Look at clip ${clip.number} ("${clip.title}", id ${clip.id}) of ${view.piece} in the world ${view.world}. Compare it with its script and the designs, and tell me what to improve before I regenerate it.`)))]);
 }
 
-function shotCard(shot) {
-  const rendering = isRendering("frame", shot.id);
-  const made = shot.frame !== "none";
-  return h("div", { className: "card" },
-    picture(shot.media, `shot ${shot.number}`, { ratio: RATIOS[view.aspect_ratio] }),
-    h("p", { className: "small clamp" }, h("strong", { textContent: `${shot.number} ` }), shot.action),
-    shot.frame === "out of date" && h("p", { className: "small warn", textContent: "Changed after this frame was made" }),
-    shot.text_leaves_out?.length > 0 && h("p", { className: "small warn", textContent: "The text leaves out: " + shot.text_leaves_out.join(", ") }),
-    failure("frame", shot.id),
-    h("div", { className: "row" }, rendering ? h("button", { textContent: "Rendering…", disabled: true })
-      : action(`${made ? "Regenerate" : "Generate"} · ~${money(view.frame_price)}`, `frame ${shot.id}`,
-        () => generate({ kind: "frame", id: shot.id }, view.frame_price), { main: view.type === "still" && shot.frame !== "current" })));
-}
+const shotCard = (shot) => h("div", { className: "card" },
+  picture(shot.media, `shot ${shot.number}`, { ratio: RATIOS[view.aspect_ratio] }),
+  h("p", { className: "small clamp" }, h("strong", { textContent: `${shot.number} ` }), shot.action),
+  shot.frame === "out of date" && warning("Changed after this frame was made"),
+  leftOut(shot.text_leaves_out),
+  failure("frame", shot.id),
+  h("div", { className: "row" }, renderButton({ kind: "frame", id: shot.id }, shot.media, view.frame_prices[view.image_model],
+    { main: view.type === "still" && shot.frame !== "current" })));
 
 let framesOpen = null;  // the person's choice; until then, open only when frames are the result, or exist
 function piecePage() {
@@ -359,7 +348,7 @@ function piecePage() {
   const shots = view.scenes.flatMap((scene) => scene.shots);
   const done = video ? view.clips.filter((clip) => clip.video === "current").length : shots.filter((shot) => shot.frame === "current").length;
   const total = video ? plural(view.clips.length, "clip") : plural(shots.length, "picture");
-  const problems = [...view.problems.map((problem) => `Line ${problem.line}: ${problem.message}`),
+  const problems = [...view.problems.map((problem) => `Line ${problem.line + 1}: ${problem.message}`),
     ...view.unknown_tags.map((tag) => `${tag.label} names ${tag.name}, which is not in the world`)];
   const scenes = view.scenes.map((scene) => [
     h("div", { className: "row spread" }, h("h2", { textContent: `${scene.number}. ${scene.heading}` }),
@@ -371,7 +360,7 @@ function piecePage() {
     h("summary", { textContent: "Key frames (optional): pictures that guide the clips" }), scenes);
   if (frames) frames.ontoggle = () => { framesOpen = frames.open; };
   return [
-    ...header(view.title, `${done} of ${total} up to date · ${view.aspect_ratio}`, () => open("view_world", { world: view.world })),
+    header(view.title, `${done} of ${total} up to date · ${view.aspect_ratio}`, () => open("view_world", { world: view.world })),
     view.synopsis && h("p", { className: "small", textContent: view.synopsis }),
     problems.length > 0 && h("div", { className: "warn" }, steps(problems)),
     h("details", {}, h("summary", { textContent: "Script" }), h("pre", { textContent: view.script })),

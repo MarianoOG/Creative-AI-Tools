@@ -39,6 +39,8 @@ API = "https://www.googleapis.com/youtube/v3"
 COST = {"search": 100, "channels": 1, "playlistItems": 1, "videos": 1,
         "commentThreads": 1, "channelSections": 1, "subscriptions": 1}
 
+CHANNEL_PARTS = "snippet,statistics,contentDetails,status"
+
 units_used = 0  # Total quota units spent by this process
 
 
@@ -144,32 +146,28 @@ def channel(ref: str) -> dict:
     if ref.startswith("UC"):
         found = channels([ref])
     else:
-        data = get("channels", part="snippet,statistics,contentDetails,status", forHandle=ref.lstrip("@"))
+        data = get("channels", part=CHANNEL_PARTS, forHandle=ref.lstrip("@"))
         found = [_channel(item) for item in data.get("items", [])]
     if not found:
         raise YouTubeError(f"Channel not found: {ref}")
     return found[0]
 
 
+def _by_id(method: str, part: str, ids: list[str]) -> list[dict]:
+    """The API items for many ids, 50 per call."""
+    ids = list(dict.fromkeys(ids))
+    return [item for start in range(0, len(ids), 50)
+            for item in get(method, part=part, id=",".join(ids[start:start + 50])).get("items", [])]
+
+
 def channels(ids: list[str]) -> list[dict]:
     """Many channels by id. 1 unit per 50 ids."""
-    ids = list(dict.fromkeys(ids))
-    out = []
-    for start in range(0, len(ids), 50):
-        data = get("channels", part="snippet,statistics,contentDetails,status",
-                   id=",".join(ids[start:start + 50]), maxResults=50)
-        out += [_channel(item) for item in data.get("items", [])]
-    return out
+    return [_channel(item) for item in _by_id("channels", CHANNEL_PARTS, ids)]
 
 
 def videos(ids: list[str]) -> list[dict]:
     """Many videos by id, with views, likes and comment counts. 1 unit per 50 ids."""
-    ids = list(dict.fromkeys(ids))
-    out = []
-    for start in range(0, len(ids), 50):
-        data = get("videos", part="snippet,statistics,contentDetails", id=",".join(ids[start:start + 50]))
-        out += [_video(item) for item in data.get("items", [])]
-    return out
+    return [_video(item) for item in _by_id("videos", "snippet,statistics,contentDetails", ids)]
 
 
 def uploads(ref: str, n: int = 10) -> list[dict]:
@@ -271,53 +269,36 @@ def band(chans: list[dict], min_subs: int, max_subs: int, include_kids: bool = F
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="yt", description="Read-only YouTube Data API tools. Prints JSON.")
-    sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("channel").add_argument("ref", help="channel id, @handle or URL")
-    for name in ("featured", "subscriptions"):
-        sub.add_parser(name).add_argument("ref")
-    s = sub.add_parser("uploads")
-    s.add_argument("ref")
-    s.add_argument("-n", type=int, default=10)
-    for name in ("videos", "channels"):
-        sub.add_parser(name).add_argument("ids", nargs="+")
-    for name in ("search", "creators"):
-        s = sub.add_parser(name)
-        s.add_argument("query")
-        s.add_argument("-n", type=int, default=25)
-        s.add_argument("--days", type=int, help="only videos from the last N days")
-        s.add_argument("--lang", help="relevance language, e.g. en, es")
-        s.add_argument("--order", default="relevance", choices=["relevance", "date", "viewCount", "rating"])
-        s.add_argument("--region", help="region code, e.g. US, MX")
-    s = sub.add_parser("comments")
-    s.add_argument("video_id")
-    s.add_argument("-n", type=int, default=100)
-    s.add_argument("--order", default="relevance", choices=["relevance", "time"])
-    s = sub.add_parser("band", help="filter channel JSON from stdin by subscribers")
-    s.add_argument("min_subs", type=int)
-    s.add_argument("max_subs", type=int)
-    s.add_argument("--include-kids", action="store_true")
-    a = p.parse_args(argv)
+    commands = p.add_subparsers(required=True)
+
+    def command(fn, *positional: str, n: int | None = None, **options) -> argparse.ArgumentParser:
+        """A command named after its function: its arguments go to the function by name."""
+        c = commands.add_parser(fn.__name__, help=fn.__doc__.splitlines()[0])
+        c.set_defaults(fn=fn)
+        for name in positional:
+            c.add_argument(name, **options)
+        if n:
+            c.add_argument("-n", type=int, default=n)
+        return c
+
+    for fn in (channel, featured, subscriptions):
+        command(fn, "ref")
+    command(uploads, "ref", n=10)
+    for fn in (videos, channels):
+        command(fn, "ids", nargs="+")
+    for fn in (search, creators):
+        c = command(fn, "query", n=25)
+        c.add_argument("--days", type=int, help="only videos from the last N days")
+        c.add_argument("--lang", help="relevance language, e.g. en, es")
+        c.add_argument("--order", default="relevance", choices=["relevance", "date", "viewCount", "rating"])
+        c.add_argument("--region", help="region code, e.g. US, MX")
+    command(comments, "video_id", n=100).add_argument("--order", default="relevance", choices=["relevance", "time"])
+    command(band, "min_subs", "max_subs", type=int).add_argument("--include-kids", action="store_true")
+    args = vars(p.parse_args(argv))
+    fn = args.pop("fn")
 
     try:
-        if a.cmd == "channel":
-            result = channel(a.ref)
-        elif a.cmd == "uploads":
-            result = uploads(a.ref, a.n)
-        elif a.cmd == "videos":
-            result = videos(a.ids)
-        elif a.cmd == "channels":
-            result = channels(a.ids)
-        elif a.cmd in ("search", "creators"):
-            fn = search if a.cmd == "search" else creators
-            result = fn(a.query, a.n, days=a.days, lang=a.lang, order=a.order, region=a.region)
-        elif a.cmd == "comments":
-            result = comments(a.video_id, a.n, a.order)
-        elif a.cmd == "featured":
-            result = featured(a.ref)
-        elif a.cmd == "subscriptions":
-            result = subscriptions(a.ref)
-        else:
-            result = band(json.load(sys.stdin), a.min_subs, a.max_subs, a.include_kids)
+        result = fn(json.load(sys.stdin), **args) if fn is band else fn(**args)
     except YouTubeError as exc:
         print(f"yt: {exc}", file=sys.stderr)
         return 1
