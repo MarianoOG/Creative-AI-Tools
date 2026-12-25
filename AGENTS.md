@@ -16,11 +16,8 @@ This repository is public. It holds AI tools for visual creative media (images a
 
 ## Screenshots
 
-A change to a user interface comes with screenshots of every screen it changes, taken from the running app:
-
-- Keep the current ones in the tool's `screenshots/` folder, replaced rather than added to, and show them in its docs.
-- Put them in the pull request, and show them to the person who asked for the change.
-- Use made-up content only. If a picture in them is a placeholder and not a real render, say so.
+- **No image files in this repository.** When a document or a pull request needs a picture, host it elsewhere and link to it.
+- A change to a user interface is shown to the person who asked for it, with screenshots of every screen it changes, taken from the running app. Use made-up content only. If a picture in them is a placeholder and not a real render, say so.
 
 ## Writing
 

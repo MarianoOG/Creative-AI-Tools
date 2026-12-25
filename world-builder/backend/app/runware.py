@@ -47,6 +47,12 @@ MODELS = {
         "sizes": {"2K": _sizes((2752, 1536), (2048, 2048), (3168, 1344)),
                   "1K": _sizes((1376, 768), (1024, 1024), (1584, 672))},
         "settings": {"2K": {"thinkingLevel": "high"}, "1K": {"thinkingLevel": "high"}}},
+    "nano-banana-3": {
+        "air": "google:gemini-nano-banana@3", "max_references": 14, "price": {"2K": 0.08, "1K": 0.07},
+        "label": "Nano Banana 3 (~$0.07-0.08/image)",
+        "sizes": {"2K": _sizes((2720, 1530), (2048, 2048), (3061, 1312)),
+                  "1K": _sizes((1344, 756), (1024, 1024), (1493, 640))},
+        "settings": {"2K": {"thinkingLevel": "high"}, "1K": {"thinkingLevel": "high"}}},
     "flux-3": {
         "air": "bfl:flux@3-image", "max_references": 10, "price": {"2K": 0.10, "1K": 0.048},
         "label": "FLUX 3 Image (~$0.05-0.10/image)",

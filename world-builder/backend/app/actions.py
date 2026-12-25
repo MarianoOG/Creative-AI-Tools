@@ -30,6 +30,7 @@ def options() -> dict:
     return {"styles": STYLES, "image_models": {name: model["label"] for name, model in MODELS.items()},
             "default_model": DEFAULT_MODEL, "aspect_ratios": ASPECT_RATIOS, "video": VIDEO, "max_uploads": MAX_UPLOADS,
             "clip_checks": list(checks.CLIP_CHECKS), "frame_checks": list(checks.FRAME_CHECKS),
+            "character_checks": list(checks.CHARACTER_CHECKS), "variation_checks": list(checks.VARIATION_CHECKS),
             "build_elsewhere": checks.BUILD_ELSEWHERE}
 
 
@@ -96,6 +97,12 @@ def edit_asset(world: str, kind: Kind, name: str, description: str | None = None
     if saved != name:
         pieces.rename_asset(world, kind, name, saved)
     return saved
+
+
+def check_character(world: str, name: str, change: str = "") -> list[str]:
+    """What a character's description leaves out before it is drawn, and ``change``, the text of a new variation."""
+    asset = worlds.find_asset(worlds.read_world(world), "character", name)
+    return checks.character_left_out(asset["description"], change)
 
 
 def add_reference(world: str, kind: Kind, name: str, image: str, attach: bool = True) -> str:
@@ -196,6 +203,6 @@ def remove(world: str, piece: str | None = None, kind: Kind | None = None, name:
 #: What the pages can call.
 ACTIONS = {action.__name__: action for action in (
     options, list_worlds, create_world, view_world, render_status, read_costs, edit_world, create_asset, edit_asset,
-    add_reference, remove_reference, create_piece, view_piece, preview_script, save_script, reprocess, read_version,
-    restore_version, edit_piece, check_piece, generate, remove,
+    check_character, add_reference, remove_reference, create_piece, view_piece, preview_script, save_script, reprocess,
+    read_version, restore_version, edit_piece, check_piece, generate, remove,
 )}
