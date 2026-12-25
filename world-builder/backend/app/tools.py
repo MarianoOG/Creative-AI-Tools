@@ -173,7 +173,7 @@ def check_character(
     change: Annotated[str, Field(description="For a new variation: what is different from the preferred image.")] = "",
 ) -> str:
     """Check a character, or a new variation of it, before paying for its image, nearly free: what the text leaves out,
-    such as the height, which its sheet shows to keep characters in proportion to each other."""
+    such as the clothing or the colours."""
     return _text({"text_leaves_out": actions.check_character(world, name, change)})
 
 

@@ -16,7 +16,7 @@ elsewhere, such as music or on-screen text (Gemini).
 | Page | What you do there |
 | --- | --- |
 | World | Create assets and pieces, see what the world has spent |
-| Asset | Check that a character's text says all its sheet needs (such as its height, which the sheet shows), generate an asset's variations from its description and your reference images, and pick the preferred one |
+| Asset | Check that a character's text says all its sheet needs, generate an asset's variations from its description and your reference images, and pick the preferred one |
 | Script | Write the screenplay, preview it, see its problems, restore an older version |
 | Storyboard | Tag shots, generate frames, export them. In a still piece, check each scene |
 | Video | Set each clip's length and references, check it, generate it, export the clips |

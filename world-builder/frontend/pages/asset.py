@@ -7,8 +7,7 @@ import streamlit as st
 import api
 import ui
 
-SHAPES = {"location": "3:1 panorama", "character": "3:1 sheet with a height line and a face close-up",
-          "object": "landscape"}
+SHAPES = {"location": "3:1 panorama", "character": "3:1 sheet with a face close-up", "object": "landscape"}
 
 
 def details() -> None:

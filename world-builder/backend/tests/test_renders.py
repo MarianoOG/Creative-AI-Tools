@@ -28,7 +28,6 @@ def test_every_model_is_sent_its_sizes_and_settings(world, sent):
         render(world, MARA, image_model=model)
         task = sent[-1]
         assert (task["model"], (task["width"], task["height"]), task.get("settings")) == (air, size, settings)
-    assert "height dimension line" in sent[0]["positivePrompt"]
     assert "close-up detail of the face" in sent[0]["positivePrompt"] and "Flat ink." in sent[0]["positivePrompt"]
 
 
