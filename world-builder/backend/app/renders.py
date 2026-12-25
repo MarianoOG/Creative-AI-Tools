@@ -4,6 +4,7 @@ A clip takes longer than a request can, so every render is a job. Jobs live in m
 world's files, and a restart loses nothing else.
 """
 
+import logging
 import threading
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -50,11 +51,13 @@ class Job:
             self.run()
         except Exception as error:
             self.error = str(error) or type(error).__name__
+            logging.getLogger("uvicorn.error").warning("Render failed: %s in %s: %s", self.what, self.world, self.error)
         finally:
             self.finished = time.time()
 
     def view(self, **state) -> dict:
-        return {"what": self.what, "kind": self.kind, "piece": self.piece, "unit": self.unit, **state}
+        return {"what": self.what, "kind": self.kind, "piece": self.piece, "unit": self.unit,
+                "detail": self.detail, **state}
 
 
 #: How many render at once. The providers' rate limits are the ceiling.

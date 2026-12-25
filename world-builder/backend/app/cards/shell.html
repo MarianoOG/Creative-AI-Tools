@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>World Builder</title>
+<style>
+  /* The colours of ../../../frontend/.streamlit/config.toml: blue is what is chosen, amber the card's one action. */
+  :root {
+    color-scheme: dark;
+    --ground: #0e0e10; --surface: #161618; --raised: #202023; --line: #2c2c30;
+    --text: #ededee; --muted: #a3a3ab; --blue: #61b0fe; --amber: #f59e0b; --bad: #ff8a80;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: transparent; }
+  body { font: 14px/1.45 "IBM Plex Sans", var(--font-sans, system-ui), sans-serif; color: var(--text); }
+  main { background: var(--ground); border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: grid; gap: 12px; }
+  p { margin: 0; overflow-wrap: anywhere; }
+  .muted { color: var(--muted); font-size: 12px; }
+  .bad { color: var(--bad); }
+  .clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .selectors { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: 12px; }
+  label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; min-width: 0; }
+  select, button { font: inherit; font-size: 14px; min-height: 44px; border-radius: 8px; }
+  select { width: 100%; color: var(--blue); background: var(--surface); border: 1px solid var(--line); padding: 0 12px; }
+  option, optgroup { color: var(--text); background: var(--raised); }
+  button { color: var(--ground); background: var(--amber); border: 0; padding: 0 20px; font-weight: 600; cursor: pointer;
+    transition: transform 240ms cubic-bezier(0.34, 1.3, 0.64, 1); }
+  button:active:not(:disabled) { transform: scale(0.97); }
+  button:disabled { color: var(--muted); background: var(--raised); cursor: default; }
+  select:focus-visible, button:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  .picture { position: relative; display: grid; place-items: center; background: var(--surface); border-radius: 8px;
+    overflow: hidden; aspect-ratio: var(--ratio, 16 / 9); }
+  .picture img { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .picture.old img { opacity: .4; }
+  .picture span { position: absolute; background: #0e0e10cc; border-radius: 8px; padding: 6px 12px; }
+  .row { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  [hidden] { display: none !important; }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+</head>
+<body>
+<main id="main"></main>
+<script type="module">/*EXT_APPS*/</script>
+<script type="module">
+// What every card shares. A card is one item, picked with selectors, and one action. It builds its elements once and
+// changes them in place, so an open selector stays open while a render is followed.
+// Every text goes through textContent (h), never through innerHTML: names and descriptions are content, not markup.
+const main = document.getElementById("main");
+const app = new App({ name: "World Builder", version: "1.0.0" }, {});
+const POLL_MS = 5000;
+
+function h(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+const money = (usd) => "$" + (usd < 0.1 ? usd.toFixed(3).replace(/0$/, "") : usd.toFixed(2));
+const words = (name) => name.replaceAll("_", " ");
+
+async function call(name, args) {
+  const result = await app.callServerTool({ name, arguments: args }, { timeout: 230000 });
+  if (result.isError) throw new Error(result.content?.find((block) => block.type === "text")?.text ?? "It failed.");
+  return result;
+}
+
+/** Tell the assistant what the person is looking at, without starting a turn. Not every AI app takes it. */
+function looking(text) {
+  app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => {});
+}
+
+/** Give ``select`` these [value, label, group] options, only if they changed. */
+function fill(select, options, chosen) {
+  const key = JSON.stringify(options);
+  if (select.dataset.options !== key) {
+    select.dataset.options = key;
+    const groups = new Map();
+    for (const [value, label, group] of options) {
+      if (!groups.has(group)) groups.set(group, group ? h("optgroup", { label: group }) : select);
+      groups.get(group).append(h("option", { value, textContent: label }));
+    }
+    select.replaceChildren(...[...groups.values()].flatMap((group) => group === select ? [...select.children] : [group]));
+  }
+  select.value = chosen;
+}
+
+// Following a render: only while the card is on screen.
+let timer = 0, onScreen = true, due = null;
+function later(work) {
+  clearTimeout(timer);
+  due = null;
+  if (work) timer = setTimeout(() => { due = work; resume(); }, POLL_MS);
+}
+function resume() {
+  if (!due || !onScreen || document.hidden) return;
+  const work = due;
+  due = null;
+  work();
+}
+new IntersectionObserver(([entry]) => { onScreen = entry.isIntersecting; resume(); }).observe(main);
+document.addEventListener("visibilitychange", resume);
+
+/*CARD*/
+
+app.ontoolresult = (result) => result.isError
+  ? main.replaceChildren(h("p", { className: "bad", textContent: result.content?.[0]?.text ?? "It failed." }))
+  : show(result.structuredContent);
+app.onteardown = async () => { later(null); return {}; };
+await app.connect();
+</script>
+</body>
+</html>
