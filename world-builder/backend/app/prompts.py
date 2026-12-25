@@ -66,20 +66,22 @@ STYLES = {
 
 _CHARACTER = (
     "Render this as a character turnaround reference sheet in a wide 3:1 panoramic layout. Pure solid white seamless "
-    "background. The far left column holds only the character's total height, always written, as one large bold black "
-    "number followed by cm, with no ruler, lines or ticks. To the right of the number, show exactly four panels of the "
-    "same character in a single image, arranged in one horizontal row, left to right: a full-body front view, a "
+    "background. On the far left, always draw a height dimension line, like the ones in a CAD drawing: one thick black "
+    "vertical line with a short horizontal cap at each end, the bottom cap exactly level with the character's soles "
+    "and the top cap exactly level with the top of the character. The line is broken in the middle by its label in "
+    "large bold black letters, always two lines of text: the word \"Height\", and under it the total height in "
+    "centimetres, such as \"180 cm\". No other marks, ticks or numbers. To the right of it, show exactly four panels "
+    "of the same character in a single image, arranged in one horizontal row, left to right: a full-body front view, a "
     "full-body three-quarter view (turned about 45 degrees), a full-body back view, and on the far right a close-up "
     "detail of the face. The three full-body views show the character head to feet, standing upright in a neutral "
     "relaxed A-pose with the arms held slightly away from the torso and the legs straight; they share the same scale, "
-    "the same height and the same eye line. The number is the character's described height (the variation's own "
-    "height, if it gives one); if no height is described, use a plausible one. No side profile view. The "
-    "face close-up shows the head and the top of the shoulders, seen from the front with a neutral expression, drawn "
-    "large enough to read the eyes, nose, mouth, skin, hair and any facial markings clearly, filling the full height "
-    "of the image, and matches the face of the full-body views exactly. Leave clear white space between the four "
-    "panels so none overlaps another. Even flat lighting with no cast shadow on the backdrop. No props, no "
-    "accessories beyond the described costume, no scenery, no text or labels other than the required height, no "
-    "borders or panel frames.")
+    "the same height and the same eye line. The label gives the character's described height (the variation's own "
+    "height, if it gives one); if no height is described, use a plausible one. No side profile view. The face close-up "
+    "shows the head and the top of the shoulders, seen from the front with a neutral expression, drawn large enough to "
+    "read the eyes, nose, mouth, skin, hair and any facial markings clearly, filling the full height of the image, and "
+    "matches the face of the full-body views exactly. Leave clear white space between the four panels so none overlaps "
+    "another. Even flat lighting with no cast shadow on the backdrop. No props, no accessories beyond the described "
+    "costume, no scenery, no text or labels other than the height label, no borders or panel frames.")
 
 _OBJECT = (
     "Render this as an object turnaround reference sheet. Pure solid white seamless background. Show exactly two "
@@ -126,8 +128,8 @@ _LINES_ONLY = (
 
 #: How the heights written on the character sheets are used where characters meet.
 _HEIGHTS = (
-    "The number on a character's sheet is its total height: size the characters relative to each other by it, and "
-    "never draw the number.")
+    "The dimension line on a character's sheet gives its total height, from the soles to the top: size the characters "
+    "relative to each other by it, and never draw the line or its label.")
 
 #: What the attached images are for: inspiration for a new asset, the design to keep for everything else.
 _REFERENCES = {
