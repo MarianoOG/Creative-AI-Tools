@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 from app import actions, media, pieces, renders, worlds
 from app.actions import AspectRatio, ImageModel, PieceType, Target
 from app.files import media_file
-from app.runware import DEFAULT_MODEL, MAX_UPLOADS
+from app.runware import DEFAULT_MODEL, MAX_UPLOADS, MODELS
 from app.worlds import Kind
 
 INSTRUCTIONS = """\
@@ -40,6 +40,8 @@ the script and check again until it is right: words are free, renders are not.
 6. Video: generate the clips, look at each one, change the text and regenerate only what is wrong.
 
 Rules:
+- To show the person a character, location or object, use show_asset: it loads one image. view_world with a name loads \
+all of them, so use it to read a world, not to show one asset.
 - Renders cost money. Before generate, say what will render and its price, and get a yes. budget_usd is what the \
 person agreed to, never your own guess.
 - generate returns at once; wait_for_renders says when it is done. A clip takes several minutes.
@@ -50,6 +52,8 @@ Look at them (kind "reference") before describing the asset: they are inspiratio
 """
 
 APP_URI = "ui://world-builder/app.html"
+#: A card shows one item, picked with selectors, and has one action (see cards/).
+ASSET_CARD = "ui://world-builder/asset.html"
 READ = ToolAnnotations(read_only_hint=True, open_world_hint=False)
 WRITE = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=False)
 SPEND = ToolAnnotations(read_only_hint=False, destructive_hint=False, open_world_hint=True)
@@ -59,8 +63,8 @@ apps = Apps()
 _plain_tools = []
 
 
-def tool(title: str, annotations: ToolAnnotations, app: bool = False, **options) -> Callable:
-    """Register a tool; refusals become errors the assistant can read. ``app``: its result is shown by the app."""
+def tool(title: str, annotations: ToolAnnotations, app: str | None = None, **options) -> Callable:
+    """Register a tool; refusals become errors the assistant can read. ``app``: the address of what shows its result."""
     def register(function: Callable) -> Callable:
         @wraps(function)
         def run(*args, **kwargs):
@@ -69,7 +73,7 @@ def tool(title: str, annotations: ToolAnnotations, app: bool = False, **options)
             except (ValueError, RuntimeError) as error:
                 raise ToolError(str(error)) from error
         if app:
-            apps.tool(resource_uri=APP_URI, title=title, annotations=annotations, **options)(run)
+            apps.tool(resource_uri=app, title=title, annotations=annotations, **options)(run)
         else:
             _plain_tools.append((run, {"title": title, "annotations": annotations, "structured_output": False}))
         return function
@@ -113,7 +117,7 @@ def _piece(world: str, piece: str) -> dict:
 
 # --- the world -------------------------------------------------------------------------------------
 
-@tool("View a world", READ, app=True)
+@tool("View a world", READ, app=APP_URI)
 def view_world(world: Annotated[str | None, Field(description="Leave out to list the worlds, the style presets and "
                                                   "the image models.")] = None) -> CallToolResult:
     """Show a world: its style, context, assets with their images, pieces (episodes), what it has spent and what to
@@ -138,6 +142,41 @@ def save_world(
         world = actions.create_world(world)
     world = actions.edit_world(world, style, context, new_name)
     return _text(_only(actions.view_world(world), "world", "style", "context", "next_steps"))
+
+
+@tool("Show an asset", READ, app=ASSET_CARD)
+def show_asset(
+    world: str,
+    name: Annotated[str | None, Field(description="Leave out for the first one.")] = None,
+    asset_type: Kind | None = None,
+    variation: Annotated[str | None, Field(description="Leave out for the preferred one.")] = None,
+) -> CallToolResult:
+    """Show the person one character, location or object: its image, and a button to generate it. They can switch to
+    another one there. To see the image yourself, use look."""
+    view = actions.view_world(world)
+    found = [asset for asset in view["assets"] if (not name or asset["name"] == worlds.slug(name))
+             and asset_type in (None, asset["type"])]
+    if not found:
+        raise ValueError(f"no {asset_type or 'asset'} called {name!r}" if name else
+                         f"This world has no {asset_type or 'asset'} yet.")
+    asset = found[0]
+    chosen = worlds.find_variation(asset, variation or asset["preferred"]) if variation or asset["preferred"] else {}
+    label = chosen.get("name")
+    model = chosen["provider"] if chosen.get("provider") in MODELS else DEFAULT_MODEL
+
+    def mine(job: dict) -> bool:
+        kind, _, drawn = job["detail"].partition(" ")
+        return (job["kind"], job["unit"], kind) == ("asset", asset["name"], asset["type"]) and label in (None, drawn)
+
+    last = next(filter(mine, view["last_renders"]), None)
+    return _show({
+        "world": world, "assets": [_only(item, "type", "name") for item in view["assets"]],
+        "asset": _only(asset, "type", "name", "description", "preferred") | {
+            "variation": label, "change": chosen.get("description", ""), "media": chosen.get("media"),
+            "variations": [item["name"] for item in asset["variations"]]},
+        "image_model": model, "model_label": MODELS[model]["label"].partition(" (")[0],
+        "price_usd": view["image_prices"][model], "rendering": next(filter(mine, view["rendering"]), None),
+        "error": last and last["error"]})
 
 
 class AssetEdit(BaseModel):
@@ -179,7 +218,7 @@ def check_character(
 
 # --- the script -------------------------------------------------------------------------------------
 
-@tool("View a piece", READ, app=True)
+@tool("View a piece", READ, app=APP_URI)
 def view_piece(world: str, piece: str) -> CallToolResult:
     """Show a piece (an episode): its script, scenes and shots with their tags and frames, its clips with their
     check, video and next steps, its problems, and what is rendering. The ids here are the ones other tools take."""
@@ -284,7 +323,7 @@ def check_piece(
 
 # --- renders ------------------------------------------------------------------------------------------
 
-@tool("Generate images and videos", SPEND, app=True)
+@tool("Generate images and videos", SPEND)
 def generate(
     world: str,
     targets: Annotated[list[Target], Field(min_length=1)],
@@ -292,13 +331,12 @@ def generate(
     piece: Annotated[str | None, Field(description="For frames and clips.")] = None,
     image_model: Annotated[ImageModel | None, Field(description="For assets and frames. Leave out for the default, or "
                                                     "the piece's own.")] = None,
-) -> CallToolResult:
+) -> str:
     """Render assets, frames or clips. SPENDS MONEY: nothing starts when the estimate is over budget_usd. Something that
     already has an image or video gets a new one (the old file is kept). Renders run in the background: this returns at
     once, and wait_for_renders says when they are done."""
     started = actions.generate(world, targets, piece, image_model, budget_usd)
-    return _show(_piece(world, piece) if piece else _world(world),
-                 started | {"next": "wait_for_renders, then look at each result."})
+    return _text(started | {"next": "wait_for_renders, then look at each result. show_asset shows the person an asset."})
 
 
 @tool("Wait for renders", READ)
@@ -384,7 +422,7 @@ def remove(world: str, what: Literal["world", "piece", "asset", "variation"],
 
 # --- for the app only ----------------------------------------------------------------------------------
 
-@tool("Change an asset's references", WRITE, app=True, visibility=["app"])
+@tool("Change an asset's references", WRITE, app=APP_URI, visibility=["app"])
 def edit_references(world: str, asset_type: Kind, name: str, add: str | None = None,
                     remove: str | None = None) -> CallToolResult:
     """For the app only: add an uploaded image (base64) to an asset's references, or remove one by its name."""
@@ -395,30 +433,35 @@ def edit_references(world: str, asset_type: Kind, name: str, add: str | None = N
     return _show(_world(world), "Saved.")
 
 
-@tool("Load a file for the app", READ, app=True, visibility=["app"])
-def get_media(path: str, offset: Annotated[int | None, Field(ge=0)] = None) -> CallToolResult:
-    """For the app only: a thumbnail of a file, or, from ``offset``, a part of the file itself."""
+@tool("Load a file for the app", READ, app=APP_URI, visibility=["app"])
+def get_media(path: str, offset: Annotated[int | None, Field(ge=0)] = None,
+              side: Annotated[int, Field(ge=64, le=1600)] = 640) -> CallToolResult:
+    """For the app only: a thumbnail of a file, at most ``side`` pixels long, or, from ``offset``, a part of the file
+    itself."""
     file = media_file(path)
     part = media.part_of(file, offset) if offset is not None else {
-        "data": base64.b64encode(media.picture(file)).decode(), "next": None}
+        "data": base64.b64encode(media.picture(file, side)).decode(), "next": None}
     return _show(part, "Loaded.")
 
 
 # --- the server -----------------------------------------------------------------------------------------
 
-def _app_html() -> str:
-    """The app as one file: the MCP Apps client goes inside the page, so it loads nothing from elsewhere."""
+def _app_html(page: str = "app.html", card: str | None = None) -> str:
+    """The app, or a ``card`` in its shell, as one file: the MCP Apps client goes inside the page, so it loads nothing
+    from elsewhere."""
     folder = Path(__file__).parent
     client = (folder / "ext-apps.js").read_text()
     # Its last statement exports ``App`` under a minified name; an inline script needs it as a global instead.
     head, _, exports = client.rpartition("export{")
     name = re.search(r"([\w$]+) as App\b", exports).group(1)
     client = f"{head}globalThis.App={name};".replace("</script", "<\\/script")
-    return (folder / "app.html").read_text().replace("/*EXT_APPS*/", client)
+    script = (folder / "cards" / card).read_text() if card else ""
+    return (folder / page).read_text().replace("/*EXT_APPS*/", client).replace("/*CARD*/", script)
 
 
 apps.add_html_resource(APP_URI, _app_html(), title="World Builder", prefers_border=True,
                        csp=ResourceCsp(resource_domains=[media.PUBLIC_URL]) if media.PUBLIC_URL else None)
+apps.add_html_resource(ASSET_CARD, _app_html("cards/shell.html", "asset.js"), title="Asset", prefers_border=False)
 mcp = MCPServer("world-builder", title="World Builder", instructions=INSTRUCTIONS, extensions=[apps],
                 log_level="WARNING")
 for function, options in _plain_tools:

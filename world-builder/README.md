@@ -52,7 +52,7 @@ call the same actions.
 | --- | --- |
 | `main.py` | The HTTP server: actions, files, the API key |
 | `actions.py` | Every action the frontend can call |
-| `tools.py`, `app.html` | The MCP tools, and the app they show |
+| `tools.py`, `app.html`, `cards/` | The MCP tools, and the app and the cards they show |
 | `worlds.py`, `pieces.py` | Worlds and their assets; pieces, their scripts, shots and clips |
 | `renders.py` | Render jobs, in the background |
 | `checks.py`, `runware.py` | Calls to the models |

@@ -72,25 +72,89 @@ VIDEO = {
     "min_seconds": 4, "max_seconds": 30, "default_seconds": 10, "max_references": 10,
     "sizes": _sizes((1920, 1080), (1440, 1440), (2206, 946)),
 }
-#: A 30 s clip can take well over ten minutes.
-VIDEO_TIMEOUT, VIDEO_POLL = 1500, 5
+#: How long to wait for a result: a 30 s clip can take well over ten minutes. Runware says "processing" even of a task
+#: that never reached it, so this is also when a lost one fails.
+IMAGE_TIMEOUT, VIDEO_TIMEOUT, POLL = 600, 1500, 5
+#: Runware's codes for a task it turned away before it ran, and the seconds to wait before each new try.
+REFUSED = {"serviceOverloaded", "providerRateLimitExceeded", "inferenceRateLimitExceeded"}
+RETRY_WAITS = (3, 10, 30)
 
 
 def _send(task: dict) -> dict:
-    """Run one Runware task and return its result (empty while a video is still rendering)."""
+    """Send one Runware task and return its result: empty, or without its file, while it is still on its way.
+
+    A task that was refused before it ran is sent again. One that may have run never is, because it would be paid for
+    twice: when the connection drops, the caller asks for its result by its id.
+    """
     key = os.environ.get("RUNWARE_API_KEY")
     if not key:
         raise RuntimeError("RUNWARE_API_KEY is not set (see backend/.env)")
-    response = httpx.post("https://api.runware.ai/v1", json=[task], headers={"Authorization": f"Bearer {key}"},
-                          timeout=300)
-    body = response.json()
-    if body.get("errors"):
-        raise RuntimeError("; ".join(error.get("message", str(error)) for error in body["errors"]))
-    response.raise_for_status()
-    result = next(iter(body.get("data", [])), {})
-    if result.get("status") == "error":
-        raise RuntimeError(result.get("message") or "Runware reported that the render failed")
+    asking = task["taskType"] == "getResponse"  # about a task already sent: trouble here says nothing about it
+    for wait in (*RETRY_WAITS, None):
+        try:
+            response = httpx.post("https://api.runware.ai/v1", json=[task], headers={"Authorization": f"Bearer {key}"},
+                                  timeout=300)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as error:  # it never arrived
+            if asking:
+                return {}
+            if wait is None:
+                raise RuntimeError("Runware could not be reached. Nothing was rendered.") from error
+            time.sleep(wait)
+            continue
+        except httpx.TransportError:
+            return {}
+        try:
+            body = response.json()
+        except ValueError:
+            body = {}
+        errors = body.get("errors") or []
+        refused = errors[0].get("code") in REFUSED if errors else response.status_code in (429, 503)
+        if refused and wait is not None:
+            time.sleep(min(errors[0].get("retryAfter") or wait if errors else wait, 60))
+            continue
+        if asking and (refused or not errors and response.status_code >= 500):
+            return {}
+        if errors:
+            raise RuntimeError("; ".join(map(_reason, errors)))
+        if response.status_code in (502, 504):  # lost on the way back
+            return {}
+        if response.is_error:
+            raise RuntimeError(f"Runware answered with an error (HTTP {response.status_code}).")
+        result = next(iter(body.get("data") or []), {})
+        if result.get("status") == "error":
+            raise RuntimeError(_reason(result))
+        return result
+    raise AssertionError("the last try returns or raises")
+
+
+def _reason(error: dict) -> str:
+    """Why a render failed, with what Runware's support and its dashboard find it by."""
+    found_by = ", ".join(filter(None, [error.get("code"), error.get("taskUUID") and f"task {error['taskUUID']}"]))
+    return (error.get("message") or "Runware reported that the render failed") + (f" ({found_by})" if found_by else "")
+
+
+def _render(task: dict, timeout: int, *files: str) -> dict:
+    """Run a task until its result has one of ``files``. An image that takes over two minutes is asked for again
+    like a video, and so is anything whose connection dropped."""
+    result = _send(task)
+    deadline = time.monotonic() + timeout
+    while not any(result.get(file) for file in files):
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Not ready after {timeout // 60} minutes (task {task['taskUUID']}).")
+        time.sleep(POLL)
+        result = _send({"taskType": "getResponse", "taskUUID": task["taskUUID"]})
     return result
+
+
+def _download(url: str) -> bytes:
+    """A finished file. It is paid for, so a dropped connection is not the end of it."""
+    for wait in (*RETRY_WAITS, None):
+        try:
+            return httpx.get(url, timeout=120, follow_redirects=True).raise_for_status().content
+        except httpx.HTTPError as error:
+            if wait is None:
+                raise RuntimeError(f"It rendered, but could not be downloaded: {url}") from error
+            time.sleep(wait)
 
 
 def _task(kind: str, model: str, prompt: str, size: tuple, references: list[str]) -> dict:
@@ -113,12 +177,12 @@ def draw(world: str, kind: str, label: str, prompt: str, folder: Path, model: st
     task |= {"outputType": "base64Data", "outputFormat": "JPG", "outputQuality": 95, "deliveryMethod": "sync"}
     if "settings" in chosen:
         task["settings"] = chosen["settings"][resolution]
-    result = _send(task)
-    if not result.get("imageBase64Data"):
-        raise RuntimeError("Runware returned no image")
-    file = save_media(folder, f"{label}.jpg", base64.b64decode(result["imageBase64Data"]))
-    if result.get("cost") is not None:
-        log_cost(world, kind, label, model, result["cost"])
+    result = _render(task, IMAGE_TIMEOUT, "imageBase64Data", "imageURL")
+    data = result.get("imageBase64Data")
+    file = save_media(folder, f"{label}.jpg", base64.b64decode(data) if data else _download(result["imageURL"]))
+    billed = result.get("cost")
+    log_cost(world, kind, label, model, chosen["price"][resolution] if billed is None else billed,
+             estimated=billed is None)
     return file
 
 
@@ -133,16 +197,8 @@ def film(world: str, label: str, prompt: str, folder: Path, references: list[Pat
         images.append(_data_uri(buffer.getvalue()))
     task = _task("videoInference", VIDEO["air"], prompt, VIDEO["sizes"][aspect_ratio], images)
     task |= {"duration": seconds, "outputType": "URL", "outputFormat": "MP4", "deliveryMethod": "async"}
-    result = _send(task)
-    deadline = time.monotonic() + VIDEO_TIMEOUT
-    while not result.get("videoURL"):
-        if time.monotonic() > deadline:
-            raise RuntimeError(f"The video was not ready after {VIDEO_TIMEOUT // 60} minutes "
-                               f"(task {task['taskUUID']}).")
-        time.sleep(VIDEO_POLL)
-        result = _send({"taskType": "getResponse", "taskUUID": task["taskUUID"]})
-    download = httpx.get(result["videoURL"], timeout=120, follow_redirects=True).raise_for_status()
-    file = save_media(folder, f"{label}.mp4", download.content)
+    result = _render(task, VIDEO_TIMEOUT, "videoURL")
+    file = save_media(folder, f"{label}.mp4", _download(result["videoURL"]))
     billed = result.get("cost")
     log_cost(world, "video", label, "runware", seconds * VIDEO["usd_per_second"] if billed is None else billed,
              estimated=billed is None)

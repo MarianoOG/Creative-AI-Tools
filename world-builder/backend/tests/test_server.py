@@ -8,7 +8,7 @@ from conftest import SCRIPT, jpeg, render, shots
 from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
 
-from app import actions, main, media, tools
+from app import actions, main, media, runware, tools
 
 client = TestClient(main.app, base_url="http://localhost:8000")
 KEY = "k" * 32
@@ -51,7 +51,7 @@ def test_a_conversation_from_a_world_to_a_clip(use):
     assert saved["saved"] == ["Mara"] and "description" in saved["failed"][0]
     started = use("generate", world="harbour", budget_usd=1,
                   targets=[{"kind": "asset", "id": "mara", "asset_type": "character"}])
-    assert started["structuredContent"]["view"] == "world" and said(started)["started"] == ["mara (original)"]
+    assert said(started)["started"] == ["mara (original)"]
     assert said(use("wait_for_renders", world="harbour"))["last_renders"][0]["error"] is None
 
     piece = said(use("save_script", world="harbour", title="Pilot", text=SCRIPT))["piece"]
@@ -87,9 +87,39 @@ def test_a_conversation_from_a_world_to_a_clip(use):
     assert "styles" in said(use("view_world"))
 
 
-def test_the_app_is_one_page_that_loads_nothing():
-    page = tools._app_html()
-    assert "globalThis.App=" in page and "/*EXT_APPS*/" not in page and "<script src" not in page
+@pytest.mark.parametrize("page", [(), ("cards/shell.html", "asset.js")])
+def test_the_app_and_the_cards_are_one_page_that_loads_nothing(page):
+    html = tools._app_html(*page)
+    assert "globalThis.App=" in html and "<script src" not in html
+    assert "/*EXT_APPS*/" not in html and "/*CARD*/" not in html
+
+
+def test_the_asset_card_shows_one_image_and_only_names_the_rest(world, use):
+    empty = use("show_asset", world=world, name="mara")["structuredContent"]
+    assert empty["asset"]["media"] is None and empty["asset"]["variation"] is None
+    assert [asset["name"] for asset in empty["assets"]] == ["mara", "kitchen", "lantern"]
+    mara = {"kind": "asset", "id": "mara", "asset_type": "character"}
+    render(world, mara, image_model="flux-3")
+    render(world, mara | {"variation": "older", "change": "Grey hair."})
+    card = use("show_asset", world=world, name="Mara")["structuredContent"]
+    assert (card["asset"]["variation"], card["asset"]["variations"]) == ("original", ["original", "older"])
+    assert card["image_model"] == "flux-3" and card["rendering"] is card["error"] is None  # redrawn by the same model
+    assert json.dumps(card).count('"path"') == 1
+    older = use("show_asset", world=world, name="mara", variation="older")["structuredContent"]
+    assert older["asset"]["change"] == "Grey hair." and older["asset"]["media"] != card["asset"]["media"]
+    for wrong, words in (({"name": "nobody"}, "called"), ({"name": "mara", "asset_type": "object"}, "called"),
+                         ({"name": "mara", "variation": "x"}, "no variation")):
+        with pytest.raises(ToolError, match=words):
+            use("show_asset", world=world, **wrong)
+
+
+def test_the_asset_card_says_why_a_render_failed(world, use, monkeypatch):
+    def fail(task):
+        raise RuntimeError("no credit")
+    monkeypatch.setattr(runware, "_send", fail)
+    render(world, {"kind": "asset", "id": "mara", "asset_type": "character"})
+    assert use("show_asset", world=world, name="mara")["structuredContent"]["error"] == "no credit"
+    assert use("show_asset", world=world, name="lantern")["structuredContent"]["error"] is None
 
 
 def test_the_app_adds_references_and_loads_files(world, use):

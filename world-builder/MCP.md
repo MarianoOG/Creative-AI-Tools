@@ -11,17 +11,29 @@ keys as the Streamlit UI, so both show the same worlds.
 | Step | Tools | The check in that step |
 | --- | --- | --- |
 | World | `view_world`*, `save_world` | `next_steps` says what is missing |
-| Characters, locations, objects | `save_assets`, `check_character`, `generate`*, `look` | What a character's text leaves out; the assistant sees each image and corrects the description |
+| Characters, locations, objects | `save_assets`, `check_character`, `generate`, `show_asset`†, `look` | What a character's text leaves out; the assistant sees each image and corrects the description |
 | Script | `save_script`, `view_piece`* | Syntax problems, and a question before removing a shot that has a frame |
 | Before paying | `check_piece`, `edit_piece` | What the text leaves out, missing assets, what to build in the edit |
-| Frames and clips | `generate`*, `wait_for_renders`, `look` | A clip needs a current check; the assistant sees 12 frames of it in one image |
+| Frames and clips | `generate`, `wait_for_renders`, `look` | A clip needs a current check; the assistant sees 12 frames of it in one image |
 | Clean up | `remove` | Only what you ask for |
 
-\* Shows the app. `generate` starts nothing when its estimate is over the `budget_usd` you agreed to; a button in the
+\* Shows the app. † Shows a card. `generate` starts nothing when its estimate is over the `budget_usd` you agreed to; a button in the
 app shows its price and spends it when clicked. Renders run in the background, up to eight at once.
 
 Only in the Streamlit UI: the zip exports. In the conversation, each clip has its own
 link or file path.
+
+## The cards
+
+A card shows one item, picked with selectors, and has one action. It loads one image, so it opens fast in a world of any
+size.
+
+| Card | Ask for it with | What you can do in it |
+| --- | --- | --- |
+| Asset | "Show me Mara" | Pick an asset and a variation, and generate or regenerate its image with the model it was drawn with, with its price on the button |
+
+Each card is a file in `backend/app/cards/`, drawn inside `shell.html`, which has the style and what cards share. The
+text is in IBM Plex Sans where it is installed, else in the AI app's own font.
 
 ## The app
 
@@ -33,6 +45,15 @@ link or file path.
 
 References are inspiration for the asset's main image: its next render uses them, and the assistant can look at them. They go in
 with the button because an image attached to the chat cannot reach a tool.
+
+## When a render fails
+
+The app, the card and the Streamlit UI show the reason, with Runware's code and task id: look the id up in Runware's
+dashboard, or send it to their support. The backend's log keeps it too: `docker compose logs backend | grep "Render failed"`.
+
+- When Runware turns a render away because it is busy, it is sent again, up to three times.
+- A render that may have started is never sent again on its own, because it could be paid for twice. If the connection
+  drops, the backend asks for the result: up to 10 minutes for an image, 25 for a clip.
 
 ## Run it locally
 
