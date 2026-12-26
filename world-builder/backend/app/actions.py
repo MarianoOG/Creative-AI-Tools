@@ -163,7 +163,7 @@ def edit_piece(world: str, piece: str, clips: list[dict] = [], scenes: list[dict
 
 
 def check_piece(world: str, piece: str, ids: list[str] = []) -> list[str]:
-    """Check clips (or a still piece's scenes) before rendering: those given, or every one without a check of its
+    """Check clips (or a still piece's scenes) before rendering: those given, or every one without a whole check of its
     current text. Returns what failed."""
     view = pieces.view_piece(world, piece)
     units = {unit["id"]: unit for unit in view["clips"] or view["scenes"]}
@@ -178,7 +178,8 @@ def check_piece(world: str, piece: str, ids: list[str] = []) -> list[str]:
     for unit_id in ids:
         pieces.find(list(units.values()), unit_id)
     with ThreadPoolExecutor(4) as pool:
-        chosen = ids or [unit["id"] for unit in units.values() if unit["shots"] and not unit["check"]]
+        chosen = ids or [unit["id"] for unit in units.values() if unit["shots"]
+                         and (not unit["check"] or unit["check"]["again"])]
         return [failure for failures in pool.map(run, chosen) for failure in failures]
 
 

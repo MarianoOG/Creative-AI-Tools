@@ -307,7 +307,7 @@ def edit_piece(
 def check_piece(
     world: str, piece: str,
     ids: Annotated[list[str], Field(description="Clips (or a still piece's scenes) to check. Leave out for every one "
-                                    "with no check of its current text.")] = [],
+                                    "with no whole check of its current text.")] = [],
 ) -> str:
     """Check the script before paying for renders, a few seconds, nearly free: tags the assets in each shot, says what
     the text leaves out, which assets the world lacks, and what to build in the edit (voice-over, on-screen text,

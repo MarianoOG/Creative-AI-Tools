@@ -22,7 +22,7 @@ def main_action() -> tuple | None:
     """The page's one accented button: the first clip that needs a check, or a render."""
     for clip in clips:
         if clip["shots"] and not ui.is_rendering(view, "clip", clip["id"]):
-            if not clip["check"]:
+            if not clip["check"] or clip["check"]["again"]:
                 return clip["id"], "check"
             if clip["video"] != "current" and len(clip["references"]) <= video["max_references"]:
                 return clip["id"], "generate"

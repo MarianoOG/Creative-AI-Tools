@@ -180,6 +180,9 @@ def _frame_job(world: str, piece: str, shot_id: str, style: str, model: str | No
     scene = next(scene for scene in view["scenes"] if shot in scene["shots"])
     model, ratio = model or view["image_model"], view["aspect_ratio"]
     references, without_image = pieces.references_for([(scene, [shot])], worlds.images(world))
+    if len(references) > (limit := runware.MODELS[model]["max_references"]):
+        raise ValueError(f"This model takes at most {limit} reference images; shot {shot['number']} has "
+                         f"{len(references)}. Pick another model or remove tags.")
     prompt = prompts.frame_prompt(scene, shot, _cast(world, scene, shot, without_image),
                                   [ref["label"] for ref in references], view["type"], style)
 

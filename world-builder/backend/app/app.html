@@ -306,6 +306,7 @@ function checkNotes(check) {
   if (!check) return warning("Check it before generating");
   const missing = check.missing_assets ?? [], elsewhere = check.build_elsewhere ?? [];
   return [
+    check.again && warning(`Check it again: ${check.again}`),
     leftOut(check.text_leaves_out),
     missing.length > 0 && warning("Missing in the world: " + missing.map((asset) => words(asset.name)).join(", ")),
     elsewhere.length > 0 && muted(`${plural(elsewhere.length, "thing")} to add in the edit`),
@@ -326,9 +327,9 @@ function clipCard(clip) {
       checkNotes(clip.check),
       failure("clip", clip.id),
       h("div", { className: "row" },
-        !checked && checkButton(clip, true),
+        (!checked || clip.check.again) && checkButton(clip, true),
         renderButton({ kind: "clip", id: clip.id }, clip.media, clip.price_usd,
-          { main: checked && clip.video !== "current", disabled: !checked, title: checked ? "" : "Check it first" }),
+          { main: checked && !clip.check.again && clip.video !== "current", disabled: !checked, title: checked ? "" : "Check it first" }),
         clip.media && action("Review in chat", `ask ${clip.id}`, () => ask(
           `Look at clip ${clip.number} ("${clip.title}", id ${clip.id}) of ${view.piece} in the world ${view.world}. Compare it with its script and the designs, and tell me what to improve before I regenerate it.`)))]);
 }
