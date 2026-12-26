@@ -89,7 +89,8 @@ def clip_card(clip: dict) -> None:
             else:
                 st.info("No video yet.", icon=":material/pending:")
             if clip["video"] == "out of date":
-                st.warning("Its text, length or references changed after this video.", icon=":material/sync_problem:")
+                st.warning("Its text, length, aspect ratio or references changed after this video.",
+                           icon=":material/sync_problem:")
         references(clip)
         actions, results = st.columns([1, 3], gap="medium")
         with actions:

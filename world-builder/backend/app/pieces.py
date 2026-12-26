@@ -231,14 +231,22 @@ def _view_clips(script: dict, meta: dict, folder: Path, pictures: dict) -> list[
             "spoken_seconds": round(words / WORDS_PER_SECOND, 1), "text": text, "silent_text": silent,
             "references": references, "without_image": without_image,
             "text_hash": _hash(["video", text, list(checks.CLIP_CHECKS)]),
-            "hash": _hash([silent, seconds, [(ref["label"], ref["path"]) for ref in references]]),
+            "hash": _clip_hash(silent, seconds, [ref | {"label": "key frame"} if ref["kind"] == "keyframe" else ref
+                                                 for ref in references]),
             "media": shown(file),
         }
         clip["check"] = _view_check(saved, clip["text_hash"])
-        clip["video"] = _state(file, saved.get("video_hash") == clip["hash"])
+        # Older videos were saved with the number of each key frame's shot in the hash.
+        made_from = (clip["hash"], _clip_hash(silent, seconds, references))
+        clip["video"] = _state(file, saved.get("video_hash") in made_from
+                               and saved.get("video_ratio", meta["aspect_ratio"]) == meta["aspect_ratio"])
         clip["next_steps"] = _next_steps(clip)
         clips.append(clip)
     return clips
+
+
+def _clip_hash(silent: str, seconds: int, references: list[dict]) -> str:
+    return _hash([silent, seconds, [(ref["label"], ref["path"]) for ref in references]])
 
 
 def _next_steps(clip: dict) -> list[str]:
@@ -262,7 +270,7 @@ def _next_steps(clip: dict) -> list[str]:
     if clip["video"] == "none":
         steps.append("Generate the clip.")
     elif clip["video"] == "out of date":
-        steps.append("Regenerate the clip: its text, length or references changed after it was made.")
+        steps.append("Regenerate the clip: its text, length, aspect ratio or references changed after it was made.")
     return steps or ["Done: the clip is up to date."]
 
 
