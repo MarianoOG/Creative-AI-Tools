@@ -117,6 +117,32 @@ def test_what_makes_renders_out_of_date(world, piece):
     assert states(world, piece) == ("current", "out of date", True)  # a new design changes what the clip is sent
 
 
+def test_a_clip_without_key_frames_follows_the_aspect_ratio(world, piece):
+    actions.check_piece(world, piece)
+    render(world, {"kind": "clip", "id": "piece"}, piece=piece)
+    assert states(world, piece)[1] == "current"
+    actions.edit_piece(world, piece, aspect_ratio="portrait")
+    assert states(world, piece)[1] == "out of date"
+    actions.edit_piece(world, piece, aspect_ratio="landscape")
+    assert states(world, piece)[1] == "current"
+
+
+def test_a_new_scene_leaves_the_other_clips_as_they_are(world):
+    """It gives later shots a new number, which is in the label of their key frames and in nothing that is filmed."""
+    second = "# Two\n\nEXT. PIER - NIGHT\n\nBoats rock on black water.\n"
+    script = "# One\n\nINT. KITCHEN - DAY\n\nMara walks in.\n\n" + second
+    piece = actions.create_piece(world, "Two clips", text=script)
+    actions.check_piece(world, piece)
+    render(world, *({"kind": "frame", "id": shot["id"]} for shot in shots(world, piece)), piece=piece)
+    clips = [clip["id"] for clip in actions.view_piece(world, piece)["clips"]]
+    render(world, *({"kind": "clip", "id": clip} for clip in clips), piece=piece)
+    actions.save_script(world, piece, script.replace(second, "INT. HALL - DAY\n\nA long empty hallway.\n\n" + second))
+    view = actions.view_piece(world, piece)
+    assert shots(world, piece)[-1]["number"] == "3.1"
+    assert [clip["id"] for clip in view["clips"]] == clips
+    assert [clip["video"] for clip in view["clips"]] == ["out of date", "current"]
+
+
 def test_saving_says_what_it_would_change_and_versions_undo_it(world, piece):
     finish(world, piece)
     text = TITLED.split("Close on")[0]
