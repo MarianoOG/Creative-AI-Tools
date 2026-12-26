@@ -22,7 +22,7 @@ def main_action() -> tuple | None:
     """The page's one accented button: the first clip that needs a check, or a render."""
     for clip in clips:
         if clip["shots"] and not ui.is_rendering(view, "clip", clip["id"]):
-            if not clip["check"]:
+            if not clip["check"] or clip["check"]["again"]:
                 return clip["id"], "check"
             if clip["video"] != "current" and len(clip["references"]) <= video["max_references"]:
                 return clip["id"], "generate"
@@ -89,7 +89,8 @@ def clip_card(clip: dict) -> None:
             else:
                 st.info("No video yet.", icon=":material/pending:")
             if clip["video"] == "out of date":
-                st.warning("Its text, length or references changed after this video.", icon=":material/sync_problem:")
+                st.warning("Its text, length, aspect ratio or references changed after this video.",
+                           icon=":material/sync_problem:")
         references(clip)
         actions, results = st.columns([1, 3], gap="medium")
         with actions:

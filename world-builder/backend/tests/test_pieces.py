@@ -5,7 +5,7 @@ import json
 import pytest
 from conftest import SCRIPT, finish, jpeg, render, shots
 
-from app import actions, checks, pieces
+from app import actions, checks, pieces, worlds
 from app.files import WORLDS_DIR
 
 
@@ -85,6 +85,39 @@ def test_half_a_check_is_kept_and_a_whole_failure_is_reported(world, piece, jev,
     assert actions.view_piece(world, piece)["clips"][0]["check"] is None
 
 
+def test_a_check_that_half_failed_is_made_again(world, piece, jev):
+    """Jev finds the tags: while it is down, a clip would render without any of its references."""
+    jev["error"] = "no credit"
+    actions.check_piece(world, piece)
+    assert "Check this clip again" in actions.view_piece(world, piece)["clips"][0]["next_steps"][0]
+    jev["error"] = None
+    assert actions.check_piece(world, piece) == []
+    assert shots(world, piece)[0]["characters"] == ["mara"]
+    asked = len(jev["asked"])
+    actions.check_piece(world, piece)
+    assert len(jev["asked"]) == asked  # a whole one is not
+
+
+def test_a_check_is_made_again_once_what_was_missing_exists(world, piece):
+    actions.check_piece(world, piece)
+    actions.create_asset(world, "object", "kettle", "A kettle.")
+    clip = actions.view_piece(world, piece)["clips"][0]
+    assert clip["check"]["missing_assets"] == [] and "kettle" in clip["check"]["again"]
+    steps = " ".join(clip["next_steps"])
+    assert "Check this clip again" in steps and "Create the missing assets" not in steps
+
+
+def test_tags_changed_during_a_check_stay_as_the_person_left_them(world, piece, monkeypatch):
+    shot, ask = shots(world, piece)[0]["id"], checks.ask_gemini
+
+    def meanwhile(*args):
+        actions.edit_piece(world, piece, shots=[{"id": shot, "characters": []}])
+        return ask(*args)
+    monkeypatch.setattr(checks, "ask_gemini", meanwhile)
+    actions.check_piece(world, piece)
+    assert shots(world, piece)[0]["characters"] == []
+
+
 def test_a_still_piece_is_checked_by_scene_and_shot(world):
     piece = actions.create_piece(world, "Stills", type="still", text=SCRIPT)
     assert actions.check_piece(world, piece) == []
@@ -115,6 +148,32 @@ def test_what_makes_renders_out_of_date(world, piece):
     render(world, {"kind": "asset", "id": "mara", "asset_type": "character"})
     actions.save_script(world, piece, TITLED)
     assert states(world, piece) == ("current", "out of date", True)  # a new design changes what the clip is sent
+
+
+def test_a_clip_without_key_frames_follows_the_aspect_ratio(world, piece):
+    actions.check_piece(world, piece)
+    render(world, {"kind": "clip", "id": "piece"}, piece=piece)
+    assert states(world, piece)[1] == "current"
+    actions.edit_piece(world, piece, aspect_ratio="portrait")
+    assert states(world, piece)[1] == "out of date"
+    actions.edit_piece(world, piece, aspect_ratio="landscape")
+    assert states(world, piece)[1] == "current"
+
+
+def test_a_new_scene_leaves_the_other_clips_as_they_are(world):
+    """It gives later shots a new number, which is in the label of their key frames and in nothing that is filmed."""
+    second = "# Two\n\nEXT. PIER - NIGHT\n\nBoats rock on black water.\n"
+    script = "# One\n\nINT. KITCHEN - DAY\n\nMara walks in.\n\n" + second
+    piece = actions.create_piece(world, "Two clips", text=script)
+    actions.check_piece(world, piece)
+    render(world, *({"kind": "frame", "id": shot["id"]} for shot in shots(world, piece)), piece=piece)
+    clips = [clip["id"] for clip in actions.view_piece(world, piece)["clips"]]
+    render(world, *({"kind": "clip", "id": clip} for clip in clips), piece=piece)
+    actions.save_script(world, piece, script.replace(second, "INT. HALL - DAY\n\nA long empty hallway.\n\n" + second))
+    view = actions.view_piece(world, piece)
+    assert shots(world, piece)[-1]["number"] == "3.1"
+    assert [clip["id"] for clip in view["clips"]] == clips
+    assert [clip["video"] for clip in view["clips"]] == ["out of date", "current"]
 
 
 def test_saving_says_what_it_would_change_and_versions_undo_it(world, piece):
@@ -161,6 +220,23 @@ def test_deleting_an_asset_or_variation_updates_the_scripts(world, piece):
     actions.remove(world, kind="character", name="mara")
     view = actions.view_piece(world, piece)
     assert shots(world, piece)[0]["characters"] == [] and "MARA speaks but" in view["problems"][0]["message"]
+
+
+def test_names_saved_before_accents_were_kept_are_still_found(world, monkeypatch):
+    """``María`` used to be saved as ``mar_a``: that asset must not become a stranger, or be made twice."""
+    with worlds.changing(world) as data:
+        data["characters"].append({"name": "mar_a", "description": "A girl."})
+    piece = actions.create_piece(world, "Uno", text="INT. COCINA - DÍA\n\nMaría entra.\n\nMARÍA\n¿Hola?\n")
+    actions.edit_piece(world, piece, shots=[{"id": shots(world, piece)[0]["id"], "characters": ["mar_a"]}])
+    assert actions.view_piece(world, piece)["problems"] == []
+    with pytest.raises(ValueError, match="already exists"):
+        actions.create_asset(world, "character", "María", "A girl.")
+    answer = {"missing_assets": [{"type": "character", "name": "María", "description": "A girl."}],
+              "build_elsewhere": []}
+    assert checks.clean_answer(worlds.read_world(world), answer)["missing_assets"] == []
+    actions.edit_asset(world, "character", "mar_a", new_name="Marta")
+    assert "\nMARTA\n" in actions.view_piece(world, piece)["script"]
+    assert shots(world, piece)[0]["characters"] == ["marta"]
 
 
 def test_tags_the_world_does_not_have_are_listed(world, piece):

@@ -3,13 +3,17 @@
 import base64
 import threading
 
+import httpx
 import pytest
-from conftest import finish, jpeg, render, shots
+from conftest import SCRIPT, finish, jpeg, render, shots
 
 from app import actions, checks, runware, worlds
 
 MARA = {"kind": "asset", "id": "mara", "asset_type": "character"}
 KITCHEN = {"kind": "asset", "id": "kitchen", "asset_type": "location"}
+
+
+REAL_JEV = checks.ask_jev  # every test gets a fake one
 
 
 def references(task: dict) -> list:
@@ -40,6 +44,32 @@ def test_a_character_is_checked_before_it_is_drawn(world, monkeypatch):
     assert actions.check_character(world, "mara", "Older.") == ["Height", "New height"]
     actions.edit_asset(world, "character", "mara", "A girl, 140 cm tall.")
     assert actions.check_character(world, "mara", "Older, 165 cm.") == []
+
+
+def test_a_check_that_cannot_be_reached_says_so(world, monkeypatch):
+    def slow(*args, **kwargs):
+        raise httpx.ReadTimeout("The read operation timed out")
+    monkeypatch.setattr(checks, "ask_jev", REAL_JEV)
+    monkeypatch.setattr(checks.httpx, "post", slow)
+    with pytest.raises(RuntimeError, match="Jev did not answer"):
+        actions.check_character(world, "mara")
+
+
+def test_a_frame_is_refused_when_its_model_cannot_take_every_design(world, sent):
+    """The images over the limit were left out, and the prompt still named them."""
+    names = [f"extra_{number}" for number in range(5)]
+    for name in names:
+        actions.create_asset(world, "character", name, "A sailor.")
+    render(world, *({"kind": "asset", "asset_type": "character", "id": name} for name in names))
+    piece = actions.create_piece(world, "Crowd", text=SCRIPT)
+    shot = shots(world, piece)[0]["id"]
+    actions.edit_piece(world, piece, shots=[{"id": shot, "characters": names}], image_model="flux-3-klein")
+    before = len(sent)
+    with pytest.raises(ValueError, match="at most 4 reference images; shot 1.1 has 5"):
+        render(world, {"kind": "frame", "id": shot}, piece=piece)
+    assert len(sent) == before
+    actions.edit_piece(world, piece, image_model="nano-banana")
+    assert render(world, {"kind": "frame", "id": shot}, piece=piece)[0]["error"] is None
 
 
 def test_a_location_starts_as_a_panorama_and_its_variations_follow_it(world, sent):

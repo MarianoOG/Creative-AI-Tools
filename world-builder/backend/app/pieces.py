@@ -27,7 +27,8 @@ from PIL import Image
 from app import checks
 from app.files import LOCK, discard, find_folder, folders, new_folder, now, relative, write
 from app.fountain import (
-    carry_notes, clip_of, clip_sections, noted, parse, rename_cues, shot_text, strip_notes, write_notes,
+    carry_notes, clip_of, clip_sections, noted, parse, rename_cues, shot_text, speaker_names,
+    strip_notes, write_notes,
 )
 from app.media import shown
 from app.runware import DEFAULT_MODEL, MODELS, VIDEO
@@ -152,7 +153,7 @@ def _view(world: str, piece: str, text: str, meta: dict) -> dict:
             _view_shot(shot, scene, saved_shot, meta, folder)
         scene["text"] = unit_text([(scene, scene["shots"])])
         scene["text_hash"] = _hash(["still", scene["text"]])
-        scene["check"] = _view_check(saved, scene["text_hash"])
+        scene["check"] = _view_check(saved, scene["text_hash"], known)
     for section in script["sections"]:
         identify(section, {})
 
@@ -160,7 +161,7 @@ def _view(world: str, piece: str, text: str, meta: dict) -> dict:
     return {
         "piece": piece, "title": script["title"] or piece, "synopsis": script["synopsis"], "type": meta["type"],
         "aspect_ratio": meta["aspect_ratio"], "image_model": meta["final_provider"], "script": strip_notes(text),
-        "scenes": script["scenes"], "clips": _view_clips(script, meta, folder, pictures),
+        "scenes": script["scenes"], "clips": _view_clips(script, meta, folder, pictures, known),
         "problems": _problems(script, known["characters"]), "unknown_tags": unknown_tags,
         "needs_ids": ids.count(None),
         "unlinked": [shown(file) for shot_id, saved in meta["shots"].items()
@@ -172,7 +173,7 @@ def _view(world: str, piece: str, text: str, meta: dict) -> dict:
 def _problems(script: dict, characters: set) -> list[dict]:
     """Likely mistakes in the syntax, and who speaks without being a character of the world, by line."""
     strangers = {(shot["end"], line["cue"]) for shot in shots_of(script) for line in shot["dialogue"]
-                 if line["character"] not in characters}
+                 if not characters & speaker_names(line)}
     return sorted(script["lint"] + [{"line": line, "message": f"{cue} speaks but is not a character in this world."}
                                     for line, cue in strangers], key=lambda problem: problem["line"])
 
@@ -185,12 +186,19 @@ def _state(file: Path | None, current: bool) -> str:
     return "none" if not file else "current" if current else "out of date"
 
 
-def _view_check(saved: dict, text_hash: str) -> dict | None:
-    """A check, if it was made of the current text."""
+def _view_check(saved: dict, text_hash: str, known: dict[str, set]) -> dict | None:
+    """A check, if it was made of the current text. ``again`` says why it should be made again, if it should."""
     check = saved.get("check")
     if not check or check["hash"] != text_hash:
         return None
-    return {"text_leaves_out": check["missing"], "warnings": check.get("warnings", []), **(check["assets"] or {})}
+    assets, warnings, again = check["assets"] or {}, check.get("warnings", []), None
+    if missing := assets.get("missing_assets"):
+        names = set().union(*known.values())
+        assets = assets | {"missing_assets": [item for item in missing if item["name"] not in names]}
+        if made := [item["name"] for item in missing if item["name"] in names]:
+            again = f"it was made before the world had {', '.join(made)}"
+    return {"text_leaves_out": check["missing"], "warnings": warnings,
+            "again": "part of it failed" if warnings else again, **assets}
 
 
 def _view_shot(shot: dict, scene: dict, saved: dict, meta: dict, folder: Path) -> None:
@@ -206,7 +214,7 @@ def _view_shot(shot: dict, scene: dict, saved: dict, meta: dict, folder: Path) -
     shot["text_leaves_out"] = check["missing"] if check.get("hash") == shot["text_hash"] else None
 
 
-def _view_clips(script: dict, meta: dict, folder: Path, pictures: dict) -> list[dict]:
+def _view_clips(script: dict, meta: dict, folder: Path, pictures: dict, known: dict) -> list[dict]:
     if meta["type"] != "video":
         return []
     clips = []
@@ -231,14 +239,22 @@ def _view_clips(script: dict, meta: dict, folder: Path, pictures: dict) -> list[
             "spoken_seconds": round(words / WORDS_PER_SECOND, 1), "text": text, "silent_text": silent,
             "references": references, "without_image": without_image,
             "text_hash": _hash(["video", text, list(checks.CLIP_CHECKS)]),
-            "hash": _hash([silent, seconds, [(ref["label"], ref["path"]) for ref in references]]),
+            "hash": _clip_hash(silent, seconds, [ref | {"label": "key frame"} if ref["kind"] == "keyframe" else ref
+                                                 for ref in references]),
             "media": shown(file),
         }
-        clip["check"] = _view_check(saved, clip["text_hash"])
-        clip["video"] = _state(file, saved.get("video_hash") == clip["hash"])
+        clip["check"] = _view_check(saved, clip["text_hash"], known)
+        # Older videos were saved with the number of each key frame's shot in the hash.
+        made_from = (clip["hash"], _clip_hash(silent, seconds, references))
+        clip["video"] = _state(file, saved.get("video_hash") in made_from
+                               and saved.get("video_ratio", meta["aspect_ratio"]) == meta["aspect_ratio"])
         clip["next_steps"] = _next_steps(clip)
         clips.append(clip)
     return clips
+
+
+def _clip_hash(silent: str, seconds: int, references: list[dict]) -> str:
+    return _hash([silent, seconds, [(ref["label"], ref["path"]) for ref in references]])
 
 
 def _next_steps(clip: dict) -> list[str]:
@@ -250,7 +266,9 @@ def _next_steps(clip: dict) -> list[str]:
         steps.append(f"Generate an image for {', '.join(clip['without_image'])} (tagged, but with no image to send).")
     if not clip["check"]:
         steps.append("Check this clip: it tags its shots and lists what is missing before you pay for the render.")
-    elif missing := clip["check"].get("missing_assets"):
+    elif clip["check"]["again"]:
+        steps.append(f"Check this clip again: {clip['check']['again']}.")
+    if clip["check"] and (missing := clip["check"].get("missing_assets")):
         steps.append(f"Create the missing assets ({', '.join(item['name'] for item in missing)}), or write them out of "
                      "the clip.")
     if len(clip["references"]) > VIDEO["max_references"]:
@@ -262,7 +280,7 @@ def _next_steps(clip: dict) -> list[str]:
     if clip["video"] == "none":
         steps.append("Generate the clip.")
     elif clip["video"] == "out of date":
-        steps.append("Regenerate the clip: its text, length or references changed after it was made.")
+        steps.append("Regenerate the clip: its text, length, aspect ratio or references changed after it was made.")
     return steps or ["Done: the clip is up to date."]
 
 
@@ -479,7 +497,7 @@ def check(world: str, piece: str, unit_id: str) -> list[str]:
     jev, gemini = (None if job.exception() else job.result() for job in jobs.values())
     with changing(world, piece) as (script, meta):
         if jev:
-            _add_tags(script, jev)
+            _add_tags(script, jev, meta)
             for shot in shots_of(view):
                 if shot["id"] in jev["left_out"]:
                     meta["shots"].setdefault(shot["id"], {})["check"] = {
@@ -490,12 +508,18 @@ def check(world: str, piece: str, unit_id: str) -> list[str]:
     return warnings
 
 
-def _add_tags(script: dict, jev: dict) -> None:
-    """Only adds: a scene keeps the location it has, a shot every tag it has."""
+def _add_tags(script: dict, jev: dict, meta: dict) -> None:
+    """Only adds: a scene keeps the location it has, a shot every tag it has. Tags set by hand while the models were
+    answering stay as they are."""
+    def by_hand(item: dict, entries: str) -> bool:
+        return meta[entries].get(item["note"].get("id"), {}).get("tags_manual", False)
+
     for scene in script["scenes"]:
-        if found := jev["locations"].get(scene["note"].get("id")):
+        if (found := jev["locations"].get(scene["note"].get("id"))) and not by_hand(scene, "scenes"):
             scene["note"]["locations"] = scene["note"].get("locations") or found
         for shot in scene["shots"]:
+            if by_hand(shot, "shots"):
+                continue
             for list_, names in jev["cast"].get(shot["note"].get("id"), {}).items():
                 tags = shot["note"].get(list_, [])
                 have = {name.split(":")[0] for name in tags}
@@ -504,11 +528,17 @@ def _add_tags(script: dict, jev: dict) -> None:
 
 # --- every piece of a world ------------------------------------------------------------------------
 
+def _pieces(world: str) -> list[str]:
+    """Every piece. A folder without a script (a copy cut short) is none, and must not hide the others."""
+    parent = world_folder(world) / "pieces"
+    return [piece for piece in folders(parent) if (parent / piece / "script.fountain").is_file()]
+
+
 def survey(world: str) -> tuple[list[dict], dict]:
     """A summary of each piece, newest first; and by list and name (``mara``, ``mara:older``), how many shots or
     scenes use an asset and in which pieces."""
     pieces, used = [], {list_: defaultdict(lambda: {"count": 0, "pieces": []}) for list_ in KINDS.values()}
-    for piece in folders(world_folder(world) / "pieces"):
+    for piece in _pieces(world):
         text, meta = read_piece(world, piece)
         script = parse(text)
         title = script["title"] or piece
@@ -528,25 +558,38 @@ def survey(world: str) -> tuple[list[dict], dict]:
     return pieces, used
 
 
-def rename_asset(world: str, kind: str, old: str, new: str) -> None:
+def views(world: str) -> dict[str, dict]:
+    """Every piece as it is now: what a rename or a delete needs from ``before`` it, to keep current what was."""
+    return {piece: view_piece(world, piece) for piece in _pieces(world)}
+
+
+def follow_world(world: str, before: dict) -> None:
+    """After a world got the name ``world``: the paths of its images changed, and nothing else."""
+    for piece, was in before.items():
+        text, meta = read_piece(world, piece)
+        _keep_current(world, piece, text, meta, was)
+        write(piece_folder(world, piece) / "piece.json", meta)
+
+
+def rename_asset(world: str, kind: str, old: str, new: str, before: dict) -> None:
     """Follow a renamed asset in every script: its tags, and a character's dialogue."""
-    _retag(world, kind, lambda tag: new + tag[len(old):] if tag.split(":")[0] == old else tag,
+    _retag(world, kind, before, lambda tag: new + tag[len(old):] if tag.split(":")[0] == old else tag,
            cues=(old, new) if kind == "character" else None)
 
 
-def forget_asset(world: str, kind: str, name: str, variation: str | None = None) -> None:
+def forget_asset(world: str, kind: str, name: str, variation: str | None, before: dict) -> None:
     """Drop the tags of a deleted asset; those of a deleted variation fall back to the asset's preferred image."""
     if variation:
-        _retag(world, kind, lambda tag: name if tag == f"{name}:{variation}" else tag)
+        _retag(world, kind, before, lambda tag: name if tag == f"{name}:{variation}" else tag)
     else:
-        _retag(world, kind, lambda tag: None if tag.split(":")[0] == name else tag)
+        _retag(world, kind, before, lambda tag: None if tag.split(":")[0] == name else tag)
 
 
-def _retag(world: str, kind: str, change: Callable, cues: tuple | None = None) -> None:
-    """Apply ``change`` to every tag of one kind in every script (``None`` drops it). What was current stays current:
-    it still shows the same design."""
+def _retag(world: str, kind: str, before: dict, change: Callable, cues: tuple | None = None) -> None:
+    """Apply ``change`` to every tag of one kind in every script (``None`` drops it). What was current ``before`` stays
+    current: it still shows the same design."""
     list_ = KINDS[kind]
-    for piece in folders(world_folder(world) / "pieces"):
+    for piece, was in before.items():
         with LOCK:
             text, meta = read_piece(world, piece)
             script = parse(text)
@@ -557,14 +600,18 @@ def _retag(world: str, kind: str, change: Callable, cues: tuple | None = None) -
             retagged = write_notes(renamed, script)
             if retagged == text:
                 continue
-            before = _view(world, piece, text, meta)
-            for _ in range(2):  # a clip's key frames are its references only once they are current
-                _keep_current(before, _view(world, piece, retagged, meta), meta)
+            _keep_current(world, piece, retagged, meta, was)
             _write_script(world, piece, retagged, keep_version=renamed != words)
             write(piece_folder(world, piece) / "piece.json", meta)
 
 
-def _keep_current(before: dict, after: dict, meta: dict) -> None:
+def _keep_current(world: str, piece: str, text: str, meta: dict, before: dict) -> None:
+    """Mark in ``meta`` that what was current ``before`` was made from the piece as it is now, with ``text``."""
+    for _ in range(2):  # a clip's key frames are its references only once they are current
+        _mark_current(before, _view(world, piece, text, meta), meta)
+
+
+def _mark_current(before: dict, after: dict, meta: dict) -> None:
     for was, shot in zip(shots_of(before), shots_of(after)):
         if was["frame"] == "current":
             meta["shots"][shot["id"]]["final_hash"] = shot["hash"]

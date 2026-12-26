@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
-from app.fountain import slug
+from app.fountain import old_slug, slug
 from app.worlds import KINDS
 
 #: Pinned: a new model can move where "yes" starts.
@@ -57,7 +57,10 @@ BUILD_ELSEWHERE = {"voice_over": "Voice-over", "on_screen_text": "On-screen text
 def _ask(who: str, url: str, body: dict) -> dict:
     # Where a proxy adds the key on its own (a cloud session), any placeholder will do.
     key = os.environ.get(f"{who.upper()}_API_KEY") or "proxy-injected"
-    response = httpx.post(url, json=body, headers={"Authorization": f"Bearer {key}"}, timeout=60)
+    try:
+        response = httpx.post(url, json=body, headers={"Authorization": f"Bearer {key}"}, timeout=60)
+    except httpx.HTTPError as error:
+        raise RuntimeError(f"{who} did not answer ({error}). Try again.") from error
     if response.status_code != 200:
         raise RuntimeError(f"{who} answered {response.status_code}: {response.text[:200]} (is {who.upper()}_API_KEY "
                            "right? see backend/.env)")
@@ -207,7 +210,7 @@ def clean_answer(world: dict, answer: dict) -> dict:
     missing = []
     for item in answer["missing_assets"]:
         name = slug(item["name"])
-        if name and name not in names and item["type"] in KINDS:
+        if name and not names & {name, old_slug(item["name"])} and item["type"] in KINDS:
             names.add(name)
             missing.append(item | {"name": name})
     elsewhere = [item for item in answer["build_elsewhere"] if item["kind"] in BUILD_ELSEWHERE and item["what"].strip()]

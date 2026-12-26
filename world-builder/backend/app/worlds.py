@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from app.files import LOCK, WORLDS_DIR, discard, find_folder, folders, new_folder, now, save_media, write
-from app.fountain import slug
+from app.fountain import old_slug, slug
 
 #: Kind of asset -> its list in ``world.json`` and its folder.
 KINDS = {"character": "characters", "location": "locations", "object": "objects"}
@@ -68,12 +68,10 @@ def create_world(name: str, style: str = "") -> str:
 
 def edit_world(world: str, style: str | None = None, context: str | None = None, new_name: str | None = None) -> str:
     """Change what is given. Returns the world's (new) name."""
+    renamed = new_folder(WORLDS_DIR, new_name, "world") if new_name and slug(new_name) != world else None
     with changing(world) as data:
         data |= {key: value.strip() for key, value in (("style", style), ("context", context)) if value is not None}
-    if new_name and slug(new_name) != world:
-        folder = world_folder(world)
-        return folder.rename(new_folder(WORLDS_DIR, new_name, "world")).name
-    return world
+    return world_folder(world).rename(renamed).name if renamed else world
 
 
 def delete_world(world: str) -> None:
@@ -88,14 +86,23 @@ def log_cost(world: str, kind: str, label: str, provider: str, usd: float, estim
     """Add one render to the world's log. ``kind`` is an asset's, ``final`` (a frame) or ``video``."""
     entry = {"at": now(), "asset_type": kind, "label": label, "provider": provider, "usd": round(usd, 6),
              "estimated": estimated}
-    with LOCK, (world_folder(world) / "cost_log.jsonl").open("a") as log:
-        log.write(json.dumps(entry) + "\n")
+    file = world_folder(world) / "cost_log.jsonl"
+    with LOCK:
+        cut = file.is_file() and file.read_bytes()[-1:] not in (b"", b"\n")  # a write was interrupted
+        with file.open("a") as log:
+            log.write("\n" * cut + json.dumps(entry) + "\n")
 
 
 def read_costs(world: str) -> list[dict]:
-    """What every render in the world cost, newest first."""
+    """What every render in the world cost, newest first. A line cut short by an interrupted write is skipped."""
     log = world_folder(world) / "cost_log.jsonl"
-    return [json.loads(line) for line in reversed(log.read_text().splitlines())] if log.is_file() else []
+    costs = []
+    for line in reversed(log.read_text().splitlines()) if log.is_file() else []:
+        try:
+            costs.append(json.loads(line))
+        except ValueError:
+            continue
+    return costs
 
 
 # --- assets --------------------------------------------------------------------------
@@ -104,14 +111,19 @@ def named(items: list[dict], name: str | None) -> dict | None:
     return next((item for item in items if item["name"] == name), None)
 
 
+def called(items: list[dict], name: str) -> dict | None:
+    """The one people call ``name``, also when it was saved before names kept the letters of their accents."""
+    return named(items, slug(name)) or named(items, old_slug(name))
+
+
 def find_asset(data: dict, kind: str, name: str) -> dict:
-    if asset := named(data[KINDS[kind]], slug(name)):
+    if asset := called(data[KINDS[kind]], name):
         return asset
     raise ValueError(f"no {kind} called {name!r}")
 
 
 def find_variation(asset: dict, name: str) -> dict:
-    if variation := named(asset["variations"], slug(name)):
+    if variation := called(asset["variations"], name):
         return variation
     raise ValueError(f"{asset['name']!r} has no variation called {name!r}")
 
@@ -138,12 +150,12 @@ def images(world: str) -> dict[str, dict[str, Path]]:
 
 def create_asset(world: str, kind: Kind, name: str, description: str) -> str:
     """A new asset, with no image yet."""
-    name = slug(name)
-    if not name or not description.strip():
+    if not slug(name) or not description.strip():
         raise ValueError("An asset needs a name (with letters or digits) and a description.")
     with changing(world) as data:
-        if named(data[KINDS[kind]], name):
-            raise ValueError(f"The {kind} {name!r} already exists.")
+        if existing := called(data[KINDS[kind]], name):
+            raise ValueError(f"The {kind} {existing['name']!r} already exists.")
+        name = slug(name)
         data[KINDS[kind]].append({"name": name, "description": description.strip()})
     return name
 
