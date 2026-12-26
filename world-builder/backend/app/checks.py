@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
-from app.fountain import slug
+from app.fountain import old_slug, slug
 from app.worlds import KINDS
 
 #: Pinned: a new model can move where "yes" starts.
@@ -207,7 +207,7 @@ def clean_answer(world: dict, answer: dict) -> dict:
     missing = []
     for item in answer["missing_assets"]:
         name = slug(item["name"])
-        if name and name not in names and item["type"] in KINDS:
+        if name and not names & {name, old_slug(item["name"])} and item["type"] in KINDS:
             names.add(name)
             missing.append(item | {"name": name})
     elsewhere = [item for item in answer["build_elsewhere"] if item["kind"] in BUILD_ELSEWHERE and item["what"].strip()]

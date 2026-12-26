@@ -1,6 +1,8 @@
 """Reading Fountain, the hidden notes, and carrying them from the saved script to an edited one."""
 
-from app.fountain import carry_notes, parse, rename_cues, strip_notes, write_notes
+import pytest
+
+from app.fountain import carry_notes, parse, rename_cues, slug, strip_notes, write_notes
 
 SAVED = """Title: The Lantern
 Synopsis: A girl finds a lantern.
@@ -61,6 +63,29 @@ def test_likely_mistakes_are_pointed_out():
     assert any("belongs to no shot" in problem["message"] for problem in parse("INT. A - DAY\n\nMARA\nHi.\n")["lint"])
 
 
+def test_likely_mistakes_are_pointed_out_in_spanish():
+    text = "INT. PATIO - DÍA\n\nLlueve.\n\nCOCINA DE MARÍA - NOCHE\n\nMaría entra.\n\nMARÍA\n\nHola.\n"
+    assert [problem["line"] for problem in parse(text)["lint"]] == [4, 8]
+
+
+@pytest.mark.parametrize("name, expected", [
+    ("María José", "maria_jose"), ("Íñigo", "inigo"), ("Łucja", "lucja"), ("Mara Jones", "mara_jones"),
+    ("mar_a", "mar_a")])
+def test_a_name_with_accents_stays_readable(name, expected):
+    assert slug(name) == expected
+
+
+def test_a_heading_can_follow_a_section_with_no_blank_line():
+    script = parse("# One\n= A note.\nINT. KITCHEN - DAY\n\nMara walks in.\n\n# Two\nEXT. PIER - NIGHT\n\nBoats.\n")
+    assert [(scene["heading"], len(scene["shots"])) for scene in script["scenes"]] == [
+        ("INT. KITCHEN - DAY", 1), ("EXT. PIER - NIGHT", 1)]
+
+
+def test_a_title_page_can_have_a_blank_line_above_it_and_accents():
+    script = parse("\nTitle: El farol\nCréditos: Un cuento\n\nINT. COCINA - DÍA\n\nMara entra.\n")
+    assert script["title"] == "El farol" and script["lint"] == []
+
+
 def test_forced_elements():
     scene = parse(".THE VOID\n\n!SHOUTING LOUDLY\n\n@mcCLANE\nYippee.\n")["scenes"][0]
     assert scene["heading"] == "THE VOID" and scene["shots"][0]["action"] == "SHOUTING LOUDLY"
@@ -81,6 +106,21 @@ def test_an_edit_keeps_the_ids_of_what_is_still_there():
     assert shots[1] == [None]  # rewritten beyond recognition: a new shot
     changes, scenes, _ = carried(clean.replace("KITCHEN - DAY", "KITCHEN - NIGHT"))
     assert scenes == ["s1", "s2"] and changes["scenes"]["modified"] == 1
+
+
+def test_a_shot_keeps_its_id_when_only_its_dialogue_grows():
+    longer = "Who lit this? Nobody has lived here since my grandmother left, and the door was locked from the inside."
+    changes, _, shots = carried(strip_notes(SAVED).replace("Who lit this?", longer * 2))
+    assert shots == [["a", "b"], ["c"]] and changes["gone"] == []
+
+
+def test_a_shot_added_among_similar_ones_takes_no_id_of_theirs():
+    saved = "INT. K - DAY [[wb: id=s]]\n\n" + "\n\n".join(
+        f"Mara looks at the {what}. [[wb: id={what}]]" for what in ("door", "window", "floor"))
+    new = parse("INT. K - DAY\n\nMara looks at the lamp.\n\nMara looks at the door, slowly.\n\n"
+                "Mara looks at the big window.\n\nMara looks at the floor.\n")
+    carry_notes(parse(saved), new)
+    assert [shot["note"].get("id") for shot in new["scenes"][0]["shots"]] == [None, "door", "window", "floor"]
 
 
 def test_moved_shots_and_scenes_keep_their_ids():

@@ -27,7 +27,8 @@ from PIL import Image
 from app import checks
 from app.files import LOCK, discard, find_folder, folders, new_folder, now, relative, write
 from app.fountain import (
-    carry_notes, clip_of, clip_sections, noted, parse, rename_cues, shot_text, strip_notes, write_notes,
+    carry_notes, clip_of, clip_sections, noted, parse, rename_cues, shot_text, speaker_names,
+    strip_notes, write_notes,
 )
 from app.media import shown
 from app.runware import DEFAULT_MODEL, MODELS, VIDEO
@@ -172,7 +173,7 @@ def _view(world: str, piece: str, text: str, meta: dict) -> dict:
 def _problems(script: dict, characters: set) -> list[dict]:
     """Likely mistakes in the syntax, and who speaks without being a character of the world, by line."""
     strangers = {(shot["end"], line["cue"]) for shot in shots_of(script) for line in shot["dialogue"]
-                 if line["character"] not in characters}
+                 if not characters & speaker_names(line)}
     return sorted(script["lint"] + [{"line": line, "message": f"{cue} speaks but is not a character in this world."}
                                     for line, cue in strangers], key=lambda problem: problem["line"])
 

@@ -5,7 +5,7 @@ import json
 import pytest
 from conftest import SCRIPT, finish, jpeg, render, shots
 
-from app import actions, checks, pieces
+from app import actions, checks, pieces, worlds
 from app.files import WORLDS_DIR
 
 
@@ -161,6 +161,23 @@ def test_deleting_an_asset_or_variation_updates_the_scripts(world, piece):
     actions.remove(world, kind="character", name="mara")
     view = actions.view_piece(world, piece)
     assert shots(world, piece)[0]["characters"] == [] and "MARA speaks but" in view["problems"][0]["message"]
+
+
+def test_names_saved_before_accents_were_kept_are_still_found(world, monkeypatch):
+    """``María`` used to be saved as ``mar_a``: that asset must not become a stranger, or be made twice."""
+    with worlds.changing(world) as data:
+        data["characters"].append({"name": "mar_a", "description": "A girl."})
+    piece = actions.create_piece(world, "Uno", text="INT. COCINA - DÍA\n\nMaría entra.\n\nMARÍA\n¿Hola?\n")
+    actions.edit_piece(world, piece, shots=[{"id": shots(world, piece)[0]["id"], "characters": ["mar_a"]}])
+    assert actions.view_piece(world, piece)["problems"] == []
+    with pytest.raises(ValueError, match="already exists"):
+        actions.create_asset(world, "character", "María", "A girl.")
+    answer = {"missing_assets": [{"type": "character", "name": "María", "description": "A girl."}],
+              "build_elsewhere": []}
+    assert checks.clean_answer(worlds.read_world(world), answer)["missing_assets"] == []
+    actions.edit_asset(world, "character", "mar_a", new_name="Marta")
+    assert "\nMARTA\n" in actions.view_piece(world, piece)["script"]
+    assert shots(world, piece)[0]["characters"] == ["marta"]
 
 
 def test_tags_the_world_does_not_have_are_listed(world, piece):
