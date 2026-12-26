@@ -12,7 +12,9 @@ SHAPES = {"location": "3:1 panorama", "character": "3:1 sheet with a face close-
 
 def details() -> None:
     new_name = st.text_input("Name", name, key=f"name_{key}", help="Scripts that use it are updated too.")
-    description = st.text_area("Description", asset["description"], height=110, key=f"description_{key}")
+    # The saved text is in the key, so the box shows it anew when it changes in the chat or another tab.
+    description = st.text_area("Description", asset["description"], height=110,
+                               key=f"description_{key}_{asset['description']}")
     if st.button("Save", disabled=(new_name.strip(), description.strip()) == (name, asset["description"])):
         if saved := ui.act("Saved. Regenerate the variations to apply a new description.", "edit_asset", **target,
                            new_name=new_name, description=description):

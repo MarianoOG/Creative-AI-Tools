@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 import av
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageOps
 
 from app.files import relative
 
@@ -49,7 +49,12 @@ def shown(file: Path | None) -> dict | None:
 
 
 def jpeg(image: Image.Image, side: int, limit: int = MAX_BYTES) -> bytes:
-    """``image`` at most ``side`` pixels long, shrunk until it takes at most ``limit`` bytes."""
+    """``image`` at most ``side`` pixels long, shrunk until it takes at most ``limit`` bytes. Upright, as its camera
+    says, and on white where it is transparent: a JPEG keeps neither."""
+    image = ImageOps.exif_transpose(image)
+    if image.has_transparency_data:
+        image = image.convert("RGBA")
+        image = Image.alpha_composite(Image.new("RGBA", image.size, "white"), image)
     image = image.convert("RGB")
     while True:
         image.thumbnail((side, side))

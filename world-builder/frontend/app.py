@@ -17,13 +17,13 @@ st.session_state.setdefault("drafts", {})  # (world, piece) -> the script as edi
 
 page = st.navigation({
     "World": [
-        st.Page("pages/world.py", title="World", icon=":material/public:", default=True),
-        st.Page("pages/asset.py", title="Asset", icon=":material/add_photo_alternate:"),
+        st.Page("screens/world.py", title="World", icon=":material/public:", default=True),
+        st.Page("screens/asset.py", title="Asset", icon=":material/add_photo_alternate:"),
     ],
     "Story": [
-        st.Page("pages/script.py", title="Script", icon=":material/description:"),
-        st.Page("pages/storyboard.py", title="Storyboard", icon=":material/movie:"),
-        st.Page("pages/video.py", title="Video", icon=":material/videocam:"),
+        st.Page("screens/script.py", title="Script", icon=":material/description:"),
+        st.Page("screens/storyboard.py", title="Storyboard", icon=":material/movie:"),
+        st.Page("screens/video.py", title="Video", icon=":material/videocam:"),
     ],
 })
 try:

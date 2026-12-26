@@ -82,7 +82,7 @@ def sidebar() -> None:
             ("Aspect ratio", "aspect_ratio", ratios, "Every frame and clip of the piece uses this aspect ratio."),
             ("Type", "type", types, "Video: clips, one per section, made on the Video page. Still: one picture per "
                                     "shot, made on the Storyboard. Nothing is lost when you switch.")):
-        key = f"{field}_{world}_{piece}"
+        key = f"{field}_{world}_{piece}_{view[field]}"  # with the saved value, to show it anew when it changes
         st.sidebar.selectbox(label, choices, index=choices.index(view[field]), key=key, help=help,
                              format_func=str.capitalize, on_change=ui.save_setting, args=(view, field, key))
     saved = {version["name"]: version["saved_at"] for version in view["versions"]}
@@ -130,7 +130,8 @@ def write() -> None:
 
     editor, cheat_sheet = st.columns([5, 2], gap="medium")
     with editor:
-        key = f"script_{world}_{piece}_{st.session_state.get('revision', 0)}"
+        # The saved script is in the key, so the editor shows it anew when it changes in the chat or another tab.
+        key = f"script_{world}_{piece}_{st.session_state.get('revision', 0)}_{hash(view['script'])}"
         with st.container(key="editor"):
             st.text_area("Script", text, height=HEIGHT, key=key, on_change=keep_draft, label_visibility="collapsed")
         st.caption("The changes above and the preview update when you click outside the editor (or press Ctrl+Enter).")
