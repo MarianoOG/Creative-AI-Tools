@@ -504,11 +504,17 @@ def _add_tags(script: dict, jev: dict) -> None:
 
 # --- every piece of a world ------------------------------------------------------------------------
 
+def _pieces(world: str) -> list[str]:
+    """Every piece. A folder without a script (a copy cut short) is none, and must not hide the others."""
+    parent = world_folder(world) / "pieces"
+    return [piece for piece in folders(parent) if (parent / piece / "script.fountain").is_file()]
+
+
 def survey(world: str) -> tuple[list[dict], dict]:
     """A summary of each piece, newest first; and by list and name (``mara``, ``mara:older``), how many shots or
     scenes use an asset and in which pieces."""
     pieces, used = [], {list_: defaultdict(lambda: {"count": 0, "pieces": []}) for list_ in KINDS.values()}
-    for piece in folders(world_folder(world) / "pieces"):
+    for piece in _pieces(world):
         text, meta = read_piece(world, piece)
         script = parse(text)
         title = script["title"] or piece
@@ -528,25 +534,38 @@ def survey(world: str) -> tuple[list[dict], dict]:
     return pieces, used
 
 
-def rename_asset(world: str, kind: str, old: str, new: str) -> None:
+def views(world: str) -> dict[str, dict]:
+    """Every piece as it is now: what a rename or a delete needs from ``before`` it, to keep current what was."""
+    return {piece: view_piece(world, piece) for piece in _pieces(world)}
+
+
+def follow_world(world: str, before: dict) -> None:
+    """After a world got the name ``world``: the paths of its images changed, and nothing else."""
+    for piece, was in before.items():
+        text, meta = read_piece(world, piece)
+        _keep_current(world, piece, text, meta, was)
+        write(piece_folder(world, piece) / "piece.json", meta)
+
+
+def rename_asset(world: str, kind: str, old: str, new: str, before: dict) -> None:
     """Follow a renamed asset in every script: its tags, and a character's dialogue."""
-    _retag(world, kind, lambda tag: new + tag[len(old):] if tag.split(":")[0] == old else tag,
+    _retag(world, kind, before, lambda tag: new + tag[len(old):] if tag.split(":")[0] == old else tag,
            cues=(old, new) if kind == "character" else None)
 
 
-def forget_asset(world: str, kind: str, name: str, variation: str | None = None) -> None:
+def forget_asset(world: str, kind: str, name: str, variation: str | None, before: dict) -> None:
     """Drop the tags of a deleted asset; those of a deleted variation fall back to the asset's preferred image."""
     if variation:
-        _retag(world, kind, lambda tag: name if tag == f"{name}:{variation}" else tag)
+        _retag(world, kind, before, lambda tag: name if tag == f"{name}:{variation}" else tag)
     else:
-        _retag(world, kind, lambda tag: None if tag.split(":")[0] == name else tag)
+        _retag(world, kind, before, lambda tag: None if tag.split(":")[0] == name else tag)
 
 
-def _retag(world: str, kind: str, change: Callable, cues: tuple | None = None) -> None:
-    """Apply ``change`` to every tag of one kind in every script (``None`` drops it). What was current stays current:
-    it still shows the same design."""
+def _retag(world: str, kind: str, before: dict, change: Callable, cues: tuple | None = None) -> None:
+    """Apply ``change`` to every tag of one kind in every script (``None`` drops it). What was current ``before`` stays
+    current: it still shows the same design."""
     list_ = KINDS[kind]
-    for piece in folders(world_folder(world) / "pieces"):
+    for piece, was in before.items():
         with LOCK:
             text, meta = read_piece(world, piece)
             script = parse(text)
@@ -557,14 +576,18 @@ def _retag(world: str, kind: str, change: Callable, cues: tuple | None = None) -
             retagged = write_notes(renamed, script)
             if retagged == text:
                 continue
-            before = _view(world, piece, text, meta)
-            for _ in range(2):  # a clip's key frames are its references only once they are current
-                _keep_current(before, _view(world, piece, retagged, meta), meta)
+            _keep_current(world, piece, retagged, meta, was)
             _write_script(world, piece, retagged, keep_version=renamed != words)
             write(piece_folder(world, piece) / "piece.json", meta)
 
 
-def _keep_current(before: dict, after: dict, meta: dict) -> None:
+def _keep_current(world: str, piece: str, text: str, meta: dict, before: dict) -> None:
+    """Mark in ``meta`` that what was current ``before`` was made from the piece as it is now, with ``text``."""
+    for _ in range(2):  # a clip's key frames are its references only once they are current
+        _mark_current(before, _view(world, piece, text, meta), meta)
+
+
+def _mark_current(before: dict, after: dict, meta: dict) -> None:
     for was, shot in zip(shots_of(before), shots_of(after)):
         if was["frame"] == "current":
             meta["shots"][shot["id"]]["final_hash"] = shot["hash"]

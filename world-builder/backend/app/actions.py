@@ -13,6 +13,8 @@ from typing import Literal
 from PIL import Image
 
 from app import checks, pieces, renders, worlds
+from app.files import LOCK
+from app.fountain import slug
 from app.media import jpeg, shown
 from app.pieces import create_piece, preview_script, read_version, reprocess, restore_version, save_script
 from app.prompts import STYLES
@@ -85,18 +87,27 @@ def _refuse_while_rendering(world: str) -> None:
 
 def edit_world(world: str, style: str | None = None, context: str | None = None, new_name: str | None = None) -> str:
     """Change what is given; ``style`` can be the name of a preset. Returns the world's (new) name."""
-    if new_name:
-        _refuse_while_rendering(world)
-    return worlds.edit_world(world, STYLES.get(style, style), context, new_name)
+    if not new_name or slug(new_name) == world:
+        return worlds.edit_world(world, STYLES.get(style, style), context)
+    _refuse_while_rendering(world)
+    with LOCK:
+        before = pieces.views(world)
+        renamed = worlds.edit_world(world, STYLES.get(style, style), context, new_name)
+        pieces.follow_world(renamed, before)
+    return renamed
 
 
 def edit_asset(world: str, kind: Kind, name: str, description: str | None = None, preferred: str | None = None,
                new_name: str | None = None) -> str:
     """Change what is given. A new name is followed in every script. Returns the asset's (new) name."""
-    saved = worlds.edit_asset(world, kind, name, description, preferred, new_name)
-    if saved != name:
-        pieces.rename_asset(world, kind, name, saved)
-    return saved
+    if not new_name or slug(new_name) == slug(name):
+        return worlds.edit_asset(world, kind, name, description, preferred)
+    _refuse_while_rendering(world)  # a render saves its image under the name it started with
+    with LOCK:
+        before, old = pieces.views(world), worlds.find_asset(worlds.read_world(world), kind, name)["name"]
+        renamed = worlds.edit_asset(world, kind, old, description, preferred, new_name)
+        pieces.rename_asset(world, kind, old, renamed, before)
+    return renamed
 
 
 def check_character(world: str, name: str, change: str = "") -> list[str]:
@@ -187,14 +198,16 @@ def remove(world: str, piece: str | None = None, kind: Kind | None = None, name:
            variation: str | None = None) -> None:
     """Remove a piece, an asset (``kind`` and ``name``) or one ``variation`` of it; with only ``world``, the world.
     The tags of an asset leave every script. The files stay on disk."""
-    if kind and name:
-        worlds.delete_asset(world, kind, name, variation)
-        pieces.forget_asset(world, kind, name, variation)
-        return
-    if kind or name or variation:
+    if not (kind and name) and (kind or name or variation):
         raise ValueError("An asset needs its kind and its name.")
     _refuse_while_rendering(world)
-    if piece:
+    if kind:
+        with LOCK:
+            before, asset = pieces.views(world), worlds.find_asset(worlds.read_world(world), kind, name)
+            variation = variation and worlds.find_variation(asset, variation)["name"]
+            worlds.delete_asset(world, kind, asset["name"], variation)
+            pieces.forget_asset(world, kind, asset["name"], variation, before)
+    elif piece:
         pieces.delete_piece(world, piece)
     else:
         worlds.delete_world(world)
