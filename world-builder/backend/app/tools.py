@@ -154,7 +154,7 @@ def show_asset(
     """Show the person one character, location or object: its image, and a button to generate it. They can switch to
     another one there. To see the image yourself, use look."""
     view = actions.view_world(world)
-    found = [asset for asset in view["assets"] if (not name or asset["name"] == worlds.slug(name))
+    found = [asset for asset in view["assets"] if (not name or asset is worlds.called([asset], name))
              and asset_type in (None, asset["type"])]
     if not found:
         raise ValueError(f"no {asset_type or 'asset'} called {name!r}" if name else
@@ -195,7 +195,7 @@ def save_assets(world: str, assets: list[AssetEdit]) -> str:
     saved, failed = [], []
     for asset in assets:
         try:
-            if not worlds.named(worlds.read_world(world)[worlds.KINDS[asset.type]], worlds.slug(asset.name)) \
+            if not worlds.called(worlds.read_world(world)[worlds.KINDS[asset.type]], asset.name) \
                     and not (asset.preferred or asset.new_name):
                 actions.create_asset(world, asset.type, asset.name, asset.description or "")
             else:
