@@ -45,7 +45,7 @@ def asset_tile(asset: dict) -> None:
         st.info("No images yet.")
     st.markdown(f"**{name}** &nbsp;:gray[{ui.plural(len(asset['variations']), 'variation')}]")
     unit = "scene" if kind == "location" else "shot"
-    actions(f"{kind}_{name}", "pages/asset.py", "current_asset", (kind, name),
+    actions(f"{kind}_{name}", "screens/asset.py", "current_asset", (kind, name),
             f"Removes **{name}** from the world. {ui.used(asset, unit, 'the tags are removed too')}"
             "Its image files stay in the data folder.", f"Delete {kind}", kind=kind, name=name)
 
@@ -57,7 +57,7 @@ def piece_card(piece: dict) -> None:
         counts = [ui.plural(piece[f"{unit}_count"], unit) for unit in ("scene", "shot", "clip")[:3 if video else 2]]
         st.caption(" · ".join([f"`{name}`", *counts]))
         st.html(f'<div class="synopsis">{html.escape(piece["synopsis"])}</div>')
-        actions(f"piece_{name}", "pages/script.py", "current_piece", name,
+        actions(f"piece_{name}", "screens/script.py", "current_piece", name,
                 f"Removes **{name}** from the app. Its folder, with every frame and clip, is kept, hidden, in the "
                 "data folder.", "Delete piece", piece=name)
 
@@ -70,7 +70,7 @@ def new_asset(kind: str) -> None:
         if st.button("Create", disabled=not (name.strip() and description.strip()), key=f"new_{kind}"):
             if created := ui.act("", "create_asset", world=world, kind=kind, name=name, description=description):
                 st.session_state.current_asset = (kind, created)
-                st.switch_page("pages/asset.py")
+                st.switch_page("screens/asset.py")
             ui.show_notice()
 
 
@@ -88,7 +88,7 @@ def new_piece() -> None:
             if created := ui.act("", "create_piece", world=world, title=title, synopsis=synopsis, aspect_ratio=ratio,
                                  type=kind):
                 st.session_state.current_piece = created
-                st.switch_page("pages/script.py")
+                st.switch_page("screens/script.py")
             ui.show_notice()
 
 

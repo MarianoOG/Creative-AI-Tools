@@ -186,7 +186,7 @@ def pick_piece() -> dict:
     if not pieces:
         show_notice()
         st.info(f"No pieces in **{world}** yet. Create one from the Pieces view of the World page.")
-        st.page_link("pages/world.py", label="Go to the World page")
+        st.page_link("screens/world.py", label="Go to the World page")
         st.stop()
     names = list(pieces)
     current = st.session_state.current_piece if st.session_state.current_piece in pieces else names[0]

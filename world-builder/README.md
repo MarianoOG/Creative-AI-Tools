@@ -60,7 +60,7 @@ call the same actions.
 | `fountain.py` | Reading scripts, and carrying ids from one version to the next |
 | `files.py`, `media.py` | Reading and writing files; thumbnails, contact sheets and links |
 
-In the frontend, `api.py` calls the backend, `ui.py` holds what pages share, and `pages/` has one file per page.
+In the frontend, `api.py` calls the backend, `ui.py` holds what pages share, and `screens/` has one file per page (Streamlit runs a folder called `pages/` its own way, without `app.py`).
 
 ## The data
 

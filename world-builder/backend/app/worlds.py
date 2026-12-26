@@ -31,8 +31,11 @@ def world_folder(world: str) -> Path:
 
 def list_worlds() -> list[str]:
     """Every world, from A to Z. The first run starts with one called ``default``."""
-    return [name for name in folders(WORLDS_DIR) if (WORLDS_DIR / name / "world.json").is_file()] or [
-        create_world("default")]
+    if found := [name for name in folders(WORLDS_DIR) if (WORLDS_DIR / name / "world.json").is_file()]:
+        return found
+    (WORLDS_DIR / "default").mkdir(parents=True, exist_ok=True)  # may be there, left without its world.json
+    write(WORLDS_DIR / "default" / "world.json", {"style": ""})
+    return ["default"]
 
 
 def read_world(world: str) -> dict:

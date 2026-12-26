@@ -92,7 +92,7 @@ def unknown_tags() -> None:
 view = ui.pick_piece()
 world, piece, still = view["world"], view["piece"], view["type"] == "still"
 models = api.options()["image_models"]
-model_key = f"image_model_{world}_{piece}"
+model_key = f"image_model_{world}_{piece}_{view['image_model']}"  # shown anew when it changes in the chat
 st.sidebar.selectbox("Model", list(models), index=list(models).index(view["image_model"]), format_func=models.get,
                      key=model_key, help="Renders every frame generated from here.", on_change=ui.save_setting,
                      args=(view, "image_model", model_key))
