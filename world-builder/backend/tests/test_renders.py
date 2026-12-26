@@ -5,7 +5,7 @@ import threading
 
 import httpx
 import pytest
-from conftest import SCRIPT, finish, jpeg, render, shots
+from conftest import SCRIPT, finish, jpeg, render, shots, vary
 
 from app import actions, checks, runware, worlds
 
@@ -35,24 +35,20 @@ def test_every_model_is_sent_its_sizes_and_settings(world, sent):
     assert "close-up detail of the face" in sent[0]["positivePrompt"] and "Flat ink." in sent[0]["positivePrompt"]
 
 
-def test_a_character_is_checked_before_it_is_drawn(world, monkeypatch):
+def test_a_character_is_checked_before_it_is_drawn(monkeypatch):
     monkeypatch.setattr(checks, "ask_jev", lambda state, questions: {
-        what: float("Older" in state["text"] if what == "resized" else "cm" in state["text"] or "eight" not in what)
-        for what in questions})
-    assert actions.check_character(world, "mara") == ["Height"]
-    assert actions.check_character(world, "mara", "A scarf.") == ["Height"]
-    assert actions.check_character(world, "mara", "Older.") == ["Height", "New height"]
-    actions.edit_asset(world, "character", "mara", "A girl, 140 cm tall.")
-    assert actions.check_character(world, "mara", "Older, 165 cm.") == []
+        what: float("cm" in state["text"] or what != "Height") for what in questions})
+    assert actions.check_character("A girl.") == ["Height"]
+    assert actions.check_character("A girl, 140 cm tall.") == []
 
 
-def test_a_check_that_cannot_be_reached_says_so(world, monkeypatch):
+def test_a_check_that_cannot_be_reached_says_so(monkeypatch):
     def slow(*args, **kwargs):
         raise httpx.ReadTimeout("The read operation timed out")
     monkeypatch.setattr(checks, "ask_jev", REAL_JEV)
     monkeypatch.setattr(checks.httpx, "post", slow)
     with pytest.raises(RuntimeError, match="Jev did not answer"):
-        actions.check_character(world, "mara")
+        actions.check_character("A girl.")
 
 
 def test_a_frame_is_refused_when_its_model_cannot_take_every_design(world, sent):
@@ -73,32 +69,48 @@ def test_a_frame_is_refused_when_its_model_cannot_take_every_design(world, sent)
 
 
 def test_a_location_starts_as_a_panorama_and_its_variations_follow_it(world, sent):
-    render(world, KITCHEN | {"variation": "ignored"})
-    kitchen = actions.view_world(world)["assets"][1]
-    assert kitchen["preferred"] == "panorama" and "3:1" in sent[0]["positivePrompt"]
-    with pytest.raises(ValueError, match="what is different"):
-        render(world, KITCHEN | {"variation": "night"})
-    render(world, KITCHEN | {"variation": "night", "change": "After dusk."})
-    assert len(references(sent[1])) == 1 and "After dusk." in sent[1]["positivePrompt"]
+    render(world, KITCHEN)
+    assert "Wide panoramic view" in sent[0]["positivePrompt"]
+    render(world, vary(world, "night", "A kitchen after dusk.", "kitchen", "location"))
+    assert len(references(sent[1])) == 1 and "A kitchen after dusk." in sent[1]["positivePrompt"]
+    assert "Keep the same wide 3:1" in sent[1]["positivePrompt"]
 
 
-def test_regenerating_a_whole_asset_draws_the_preferred_image_first(world, sent):
-    render(world, MARA)
-    render(world, MARA | {"variation": "older", "change": "Grey hair."})
-    sent.clear()
-    render(world, MARA | {"variation": "older"}, MARA)
-    assert [len(references(task)) for task in sent] == [0, 1]
-    assert "Grey hair." in sent[1]["positivePrompt"]
+def test_a_variation_is_drawn_after_the_one_it_is_based_on(world, sent):
+    older = vary(world)
+    actions.create_asset(world, "character", "mara", "A woman in a coat.", "coat", based_on="older")
+    with pytest.raises(ValueError, match=r"drawn from mara \(original\), which has no image yet"):
+        render(world, older)
+    assert sent == []
+    render(world, MARA | {"variation": "coat"}, older, MARA)
+    assert [len(references(task)) for task in sent] == [0, 1, 1]
+    prompts = [task["positivePrompt"] for task in sent]
+    assert ["A girl." in prompt for prompt in prompts] == [True, False, False]  # each has its whole description
+    assert "A woman, grey hair." in prompts[1] and "A woman in a coat." in prompts[2]
+    assert "established design" in prompts[1] and "established design" not in prompts[0]
+
+
+def test_an_edit_made_while_an_image_renders_is_kept(world, monkeypatch):
+    go, send = threading.Event(), runware._send
+    monkeypatch.setattr(runware, "_send", lambda task: go.wait(5) and send(task))
+    actions.generate(world, [actions.Target(**MARA)])
+    actions.edit_asset(world, "character", "mara", description="A tall girl.")
+    reference = actions.add_reference(world, "character", "mara", base64.b64encode(jpeg()).decode())
+    go.set()
+    while actions.render_status(world)["rendering"]:
+        pass
+    mara = actions.view_world(world)["assets"][0]["variations"][0]
+    assert mara["media"] and mara["description"] == "A tall girl." and mara["references"][0]["name"] == reference
 
 
 def test_what_waits_for_a_failed_image_is_not_rendered(world, monkeypatch):
     def fail(task):
         raise RuntimeError("no credit")
     monkeypatch.setattr(runware, "_send", fail)
-    results = render(world, MARA, MARA | {"variation": "older", "change": "Grey."})
+    results = render(world, MARA, vary(world))
     assert {job["error"] for job in results} == {
         "no credit", "not rendered, because the image it is drawn from failed"}
-    assert actions.view_world(world)["assets"][0]["variations"] == []
+    assert [item["media"] for item in actions.view_world(world)["assets"][0]["variations"]] == [None, None]
 
 
 def test_references_reach_the_render_and_stay_with_the_image(world, sent):
@@ -108,16 +120,20 @@ def test_references_reach_the_render_and_stay_with_the_image(world, sent):
     actions.remove_reference(world, "character", "mara", extra)
     render(world, MARA)
     assert len(references(sent[0])) == 1
-    assert [ref["name"] for ref in actions.view_world(world)["assets"][0]["references"]] == [first]
-    loose = actions.add_reference(world, "character", "mara", image, attach=False)
-    render(world, MARA | {"variation": "older", "change": "Grey.", "references": [loose]})
-    assert len(references(sent[1])) == 2  # the preferred image, then its own
+    assert [ref["name"] for ref in actions.view_world(world)["assets"][0]["variations"][0]["references"]] == [first]
+    older = vary(world)
+    actions.add_reference(world, "character", "mara", image, "older")
+    render(world, older)
+    assert len(references(sent[1])) == 2  # the image it is based on, then its own
     with pytest.raises(ValueError, match="not an image"):
         actions.add_reference(world, "character", "mara", "bm90IGFuIGltYWdl")
     for _ in range(runware.MAX_UPLOADS - 1):
         actions.add_reference(world, "character", "mara", image)
-    with pytest.raises(ValueError, match="at most"):
-        actions.add_reference(world, "character", "mara", image)
+    for _ in range(runware.MAX_UPLOADS - 2):
+        actions.add_reference(world, "character", "mara", image, "older")
+    for variation, limit in (("original", 4), ("older", 3)):
+        with pytest.raises(ValueError, match=f"at most {limit}"):
+            actions.add_reference(world, "character", "mara", image, variation)
 
 
 def test_a_frame_is_sent_the_designs_of_what_is_in_it(world, piece, sent):
@@ -151,7 +167,7 @@ def test_a_clip_is_4_to_30_seconds_and_takes_10_references(world, piece):
     for seconds in (3, 31):
         with pytest.raises(ValueError, match="4 to 30"):
             actions.edit_piece(world, piece, clips=[{"id": "piece", "seconds": seconds}])
-    names = [actions.create_asset(world, "object", f"thing {number}", "A thing.") for number in range(11)]
+    names = [actions.create_asset(world, "object", f"thing {number}", "A thing.")["name"] for number in range(11)]
     render(world, *({"kind": "asset", "id": name, "asset_type": "object"} for name in names))
     actions.edit_piece(world, piece, shots=[{"id": shots(world, piece)[0]["id"], "objects": names}])
     actions.check_piece(world, piece)
@@ -174,8 +190,7 @@ def test_the_same_thing_never_renders_twice_at_once(world, monkeypatch):
     try:
         assert actions.render_status(world)["rendering"][0]["what"] == "mara (original)"
         for refused in (lambda: actions.generate(world, targets), lambda: actions.remove(world),
-                        lambda: actions.edit_world(world, new_name="x"),
-                        lambda: actions.remove_reference(world, "character", "mara", "x")):
+                        lambda: actions.edit_world(world, new_name="x")):
             with pytest.raises(ValueError, match="rendering"):
                 refused()
     finally:

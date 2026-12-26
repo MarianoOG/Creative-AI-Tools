@@ -110,6 +110,20 @@ def delete_button(warning: str, label: str, key: str, on_click=None) -> bool:
         return st.button(label, icon=":material/delete:", key=f"delete_{key}", on_click=on_click)
 
 
+def delete_variation(world: str, asset: dict, variation: dict) -> None:
+    """A trash button for one variation. The asset goes with its last one."""
+    kind, name, label = asset["type"], asset["name"], variation["name"]
+    unit = "scene" if kind == "location" else "shot"
+    if len(asset["variations"]) == 1:
+        warning = f"Removes **{name}** from the world. {used(asset, unit, 'the tags are removed too')}"
+    else:
+        warning = (f"Removes **{name} · {label}**. {used(variation, unit, 'they use the preferred image instead')}"
+                   + "Another variation becomes the preferred one. " * (label == asset["preferred"]))
+    delete_button(f"{warning}The image file stays in the data folder.", "Delete", f"{kind}_{name}_{label}",
+                  lambda: act(f"Deleted **{name} · {label}**.", "remove", world=world, kind=kind, name=name,
+                              variation=label))
+
+
 # --- the sidebar ----------------------------------------------------------------------------------
 
 def open_world(world: str | None) -> None:

@@ -100,6 +100,14 @@ def piece(world):
     return actions.create_piece(world, "Pilot", text=SCRIPT)
 
 
+def vary(world: str, variation: str = "older", description: str = "A woman, grey hair.", name: str = "mara",
+         kind: str = "character") -> dict:
+    """A new variation of an asset's preferred image, saved and not rendered. Returns the target that renders it."""
+    asset = actions.worlds.find_asset(actions.worlds.read_world(world), kind, name)
+    actions.create_asset(world, kind, name, description, variation, based_on=asset["preferred"])
+    return {"kind": "asset", "id": name, "asset_type": kind, "variation": variation}
+
+
 def render(world: str, *targets: dict, piece: str | None = None, **options) -> list[dict]:
     """Generate, wait for the end, and return how each render ended."""
     actions.generate(world, [actions.Target(**target) for target in targets], piece, **options)

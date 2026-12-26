@@ -1,4 +1,4 @@
-"""World: its characters, locations and objects, each by its preferred image, and its pieces."""
+"""World: its characters, locations and objects, with every variation of each, and its pieces."""
 
 import base64
 import html
@@ -25,29 +25,28 @@ def thumbnail(path: str) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buffer.getvalue()).decode()
 
 
-def actions(key: str, page: str, state: str, value, delete_warning: str, delete_label: str, **target) -> None:
-    """Edit, which opens the item on its page, and Delete."""
-    edit, delete = st.columns([3, 1])
-    if edit.button("Edit", key=f"edit_{key}", width="stretch"):
+def edit_button(key: str, page: str, state: str, value) -> None:
+    if st.button("Edit", key=f"edit_{key}", width="stretch"):
         st.session_state[state] = value
         st.switch_page(page)
-    with delete:
-        ui.delete_button(delete_warning, delete_label, key, lambda: ui.act("Deleted.", "remove", world=world, **target))
 
 
-def asset_tile(asset: dict) -> None:
-    kind, name = asset["type"], asset["name"]
-    if asset["media"]:
-        link = "asset?" + urlencode({"world": world, "type": kind, "name": name})
+def asset_tile(asset: dict, variation: dict) -> None:
+    kind, name, label = asset["type"], asset["name"], variation["name"]
+    if variation["media"]:
+        link = "asset?" + urlencode({"world": world, "type": kind, "name": name, "variation": label})
         st.html(f'<a href="{link}" target="_self">'
-                f'<img class="tile" src="{thumbnail(asset["media"]["path"])}" alt="{name}"></a>')
+                f'<img class="tile" src="{thumbnail(variation["media"]["path"])}" alt="{name} {label}"></a>')
     else:
-        st.info("No images yet.")
-    st.markdown(f"**{name}** &nbsp;:gray[{ui.plural(len(asset['variations']), 'variation')}]")
-    unit = "scene" if kind == "location" else "shot"
-    actions(f"{kind}_{name}", "screens/asset.py", "current_asset", (kind, name),
-            f"Removes **{name}** from the world. {ui.used(asset, unit, 'the tags are removed too')}"
-            "Its image files stay in the data folder.", f"Delete {kind}", kind=kind, name=name)
+        st.info("No image yet.")
+    several = len(asset["variations"]) > 1
+    star = " :material/star:" * (several and label == asset["preferred"])
+    st.markdown(f"**{name}**" + f" · {label}" * several + star)
+    edit, delete = st.columns([3, 1])
+    with edit:
+        edit_button(f"{kind}_{name}_{label}", "screens/asset.py", "current_asset", (kind, name, label, False))
+    with delete:
+        ui.delete_variation(world, asset, variation)
 
 
 def piece_card(piece: dict) -> None:
@@ -57,21 +56,13 @@ def piece_card(piece: dict) -> None:
         counts = [ui.plural(piece[f"{unit}_count"], unit) for unit in ("scene", "shot", "clip")[:3 if video else 2]]
         st.caption(" · ".join([f"`{name}`", *counts]))
         st.html(f'<div class="synopsis">{html.escape(piece["synopsis"])}</div>')
-        actions(f"piece_{name}", "screens/script.py", "current_piece", name,
-                f"Removes **{name}** from the app. Its folder, with every frame and clip, is kept, hidden, in the "
-                "data folder.", "Delete piece", piece=name)
-
-
-def new_asset(kind: str) -> None:
-    with st.popover(f"New {kind}", icon=":material/add:", type="primary", width="stretch"):
-        name = st.text_input("Name", placeholder=f"{kind}_name", key=f"new_name_{kind}",
-                             help="Used in scripts. Spaces and punctuation become underscores.")
-        description = st.text_area("Description", key=f"new_description_{kind}", height=120)
-        if st.button("Create", disabled=not (name.strip() and description.strip()), key=f"new_{kind}"):
-            if created := ui.act("", "create_asset", world=world, kind=kind, name=name, description=description):
-                st.session_state.current_asset = (kind, created)
-                st.switch_page("screens/asset.py")
-            ui.show_notice()
+        edit, delete = st.columns([3, 1])
+        with edit:
+            edit_button(f"piece_{name}", "screens/script.py", "current_piece", name)
+        with delete:
+            ui.delete_button(f"Removes **{name}** from the app. Its folder, with every frame and clip, is kept, hidden, "
+                             "in the data folder.", "Delete piece", f"piece_{name}",
+                             lambda: ui.act("Deleted.", "remove", world=world, piece=name))
 
 
 def new_piece() -> None:
@@ -105,12 +96,18 @@ with ui.top_bar():
         if view == "Pieces":
             new_piece()
         else:
-            new_asset(view.lower()[:-1])
+            kind = ui.TAGS[view.lower()]
+            if st.button(f"New {kind}", icon=":material/add:", type="primary", width="stretch"):
+                st.session_state.current_asset = (kind, "", "", True)
+                st.switch_page("screens/asset.py")
 ui.show_notice()
 ui.render_panel(data)
-items = data["pieces"] if view == "Pieces" else [asset for asset in data["assets"]
-                                                 if asset["type"] == ui.TAGS[view.lower()]]
+items = data["pieces"] if view == "Pieces" else [(asset, variation) for asset in data["assets"] if asset["type"] ==
+                                                 ui.TAGS[view.lower()] for variation in asset["variations"]]
 if not items:
     st.info(f"No {view.lower()} in {world} yet.")
 for item in ui.grid(items):
-    (piece_card if view == "Pieces" else asset_tile)(item)
+    if view == "Pieces":
+        piece_card(item)
+    else:
+        asset_tile(*item)

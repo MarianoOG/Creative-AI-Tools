@@ -1,4 +1,5 @@
-"""Asset: a character, location or object, with the variations it is drawn in. No image file is ever removed."""
+"""Asset: one image of a character, location or object. A new asset, a new variation and a saved one are the same page:
+a variation starts with the name and the description of another one, and is drawn from its image."""
 
 import base64
 
@@ -10,132 +11,182 @@ import ui
 SHAPES = {"location": "3:1 panorama", "character": "3:1 sheet with a face close-up", "object": "landscape"}
 
 
-def details() -> None:
-    new_name = st.text_input("Name", name, key=f"name_{key}", help="Scripts that use it are updated too.")
-    # The saved text is in the key, so the box shows it anew when it changes in the chat or another tab.
-    description = st.text_area("Description", asset["description"], height=110,
-                               key=f"description_{key}_{asset['description']}")
-    if st.button("Save", disabled=(new_name.strip(), description.strip()) == (name, asset["description"])):
-        if saved := ui.act("Saved. Regenerate the variations to apply a new description.", "edit_asset", **target,
-                           new_name=new_name, description=description):
-            st.session_state.current_asset = (kind, saved)
-        st.rerun()
+def open_asset(*chosen) -> None:
+    st.session_state.current_asset = chosen
 
 
-def draw(*variations: dict) -> None:
-    ui.generate(world, *({"kind": "asset", "id": name, "asset_type": kind, **variation} for variation in variations),
-                model=model)
+def picture() -> None:
+    if not saved["media"]:
+        st.info("No image yet.")
+        return
+    st.image(api.file(saved["media"]), width="stretch")
+    st.caption(" · ".join(filter(None, [":material/star: preferred" * (label == asset["preferred"]),
+                                        saved["provider"]])))
 
 
-def variation_card(variation: dict) -> None:
-    label, preferred = variation["name"], variation["name"] == asset["preferred"]
-    if variation["media"]:
-        st.image(api.file(variation["media"]), width="stretch")
-    st.markdown(f"**{label}**" + "  ·  :material/star: preferred" * preferred)
-    st.caption(" · ".join(filter(None, [variation["description"], variation["provider"]])))
-    prefer, again, delete = st.columns(3)
-    prefer.button(":material/star:", disabled=preferred, key=f"prefer_{key}_{label}", width="stretch",
-                  help="Make preferred: scripts that name the asset without a variation use this image.",
-                  on_click=ui.act, args=(f"**{label}** is now preferred.", "edit_asset"),
-                  kwargs={**target, "preferred": label})
-    again.button(":material/refresh:", key=f"again_{key}_{label}", width="stretch", on_click=draw,
-                 args=({"variation": label},),
-                 help=f"Regenerate from the current description, for about {price}. The old file stays on disk.")
-    with delete:
-        unit = "scene" if kind == "location" else "shot"
-        tagged = ui.used(variation, unit, "they use the preferred image instead")
-        ui.delete_button(f"Removes it from the asset. {tagged}The image file stays in the data folder.",
-                         "Delete variation", f"{key}_{label}",
-                         lambda: ui.act(f"Removed **{label}**.", "remove", **target, variation=label))
+def references() -> list:
+    """The images it is drawn from: the variation it starts from, then uploads. Returns the uploads not saved yet."""
+    st.markdown("**Reference images**")
+    kept = [] if new else saved["references"]
+    for item in ui.grid(([base] if base else []) + kept, columns=5):
+        if item["media"]:
+            st.image(api.file(item["media"]), width="stretch")
+        if item is base:
+            st.caption(f"{name} · {base['name']}: the design to keep")
+        else:
+            st.button("Remove", icon=":material/close:", key=f"unreference_{key}_{item['name']}", on_click=ui.act,
+                      args=("Removed the reference.", "remove_reference"),
+                      kwargs={**target, "variation": label, "reference": item["name"]})
+    limit = options["max_uploads"] - bool(base) - len(kept)
+    # The saved ones are in the key, so the box is empty again once its files are saved.
+    uploads = st.file_uploader(
+        "Add reference images (optional)", ["png", "jpg", "jpeg", "webp"], accept_multiple_files=True,
+        key=f"uploads_{key}_{'|'.join(item['name'] for item in kept)}", disabled=limit < 1,
+        help=f"Inspiration, never the art style. {ui.plural(max(limit, 0), 'more image')} at most.")
+    if len(uploads) > limit:
+        st.warning(f"Too many images: remove {len(uploads) - limit}.")
+    return uploads
 
 
-def checklist(change: str) -> None:
-    """What the character's saved description, and the change of a new variation, still have to say."""
-    text, state = (asset["description"], change), f"checked_{world}_{key}"
-    if st.button("Check details", icon=":material/fact_check:", key=f"check_{key}",
-                 help="Says what the saved description, and what is different, do not say yet. A few seconds, nearly "
-                      "free."):
+def checklist() -> None:
+    """What the description, as it is in the box, still has to say."""
+    state = f"checked_{key}"
+    if st.button("Check details", icon=":material/fact_check:", key=f"check_{key}", disabled=not description.strip(),
+                 help="Says what the description does not say yet. A few seconds, nearly free."):
         with st.spinner("Checking the details..."):
-            left_out = ui.act("", "check_character", world=world, name=name, change=change)
+            left_out = ui.act("", "check_character", description=description)
         if left_out is None:
             st.rerun()
-        st.session_state[state] = text, {"text_leaves_out": left_out, "warnings": []}
+        st.session_state[state] = description, {"text_leaves_out": left_out, "warnings": []}
     checked, result = st.session_state.get(state, (None, None))
-    questions = options["character_checks"] + (options["variation_checks"] if change.strip() else [])
-    ui.show_check(result if checked == text else None, questions, "text")
+    ui.show_check(result if checked == description else None, options["character_checks"], "text")
 
 
-def new_variation() -> None:
-    location, first = kind == "location", not asset["variations"]
-    panorama = location and first
-    st.subheader("Panorama" if panorama else "New variation")
-    label = change = ""
-    if panorama:
-        st.caption("One wide panorama of the whole place, drawn from the description. New variations are drawn from "
-                   "the preferred image, and frames crop whatever angle a shot needs.")
+def save() -> tuple | None:
+    """Save the page: a new asset or variation, or what changed in a saved one. Returns its name and variation, or
+    ``None`` when something was refused."""
+    if new:
+        created = ui.act("Saved.", "create_asset", **target | {"name": new_name}, description=description,
+                         variation=new_label, based_on=label or None)
+        if not created:
+            return None
+        now = created["name"], created["variation"]
     else:
-        st.caption("The first variation is drawn from the description, and becomes the preferred one." if first else
-                   f"Drawn from the preferred image (**{asset['preferred']}**), changed as described.")
-        label = st.text_input("Variation name", placeholder="night" if location else "older", key=f"new_{key}")
-        change = st.text_area("What is different" + " (optional)" * (not location), key=f"change_{key}",
-                              placeholder="After dusk, lanterns lit, puddles from the rain." if location else
-                              "Twenty years older, 165 cm tall, grey fur, a walking stick.")
-    uploads = st.file_uploader("Reference images (optional)", ["png", "jpg", "jpeg", "webp"], key=f"uploads_{key}",
-                               accept_multiple_files=True,
-                               help="Inspiration, never the art style. Kept, so a regenerate uses them again.")
-    if kind == "character":
-        checklist(change)
-    ready = panorama or label.strip() and (change.strip() or not location)
-    if st.button(f"Generate {'panorama' if panorama else 'variation'} · {price}", type="primary", disabled=not ready):
-        files = [ui.act("", "add_reference", **target, image=base64.b64encode(upload.getvalue()).decode(), attach=False)
-                 for upload in uploads]
-        if all(files):
-            draw({"variation": label or None, "change": change, "references": files})
-        st.rerun()
+        renamed = ui.act("Saved.", "edit_asset", **target, variation=label, description=description, new_name=new_name)
+        if not renamed:
+            return None
+        now = renamed, label
+    open_asset(kind, *now, False)
+    for upload in uploads:
+        if not ui.act("Saved.", "add_reference", **target | {"name": now[0]}, variation=now[1],
+                      image=base64.b64encode(upload.getvalue()).decode()):
+            return None
+    return now
+
+
+def variations() -> None:
+    """The other variations of the asset, and the way to a new one."""
+    title, start = st.columns([3, 1], vertical_alignment="bottom")
+    title.subheader(f"Variations of {name}")
+    start.button("New variation", icon=":material/add:", width="stretch", disabled=not saved["media"],
+                 on_click=open_asset, args=(kind, name, label, True),
+                 help="Opens this page with the same name and description, to be drawn from this image."
+                 if saved["media"] else "Generate this image first: a variation is drawn from it.")
+    for item in ui.grid(asset["variations"]):
+        if item["media"]:
+            st.image(api.file(item["media"]), width="stretch")
+        else:
+            st.info("No image yet.")
+        st.markdown(f"**{item['name']}**" + " :material/star:" * (item["name"] == asset["preferred"]))
+        st.caption(f"Drawn from {item['based_on'] or 'its description'}")
+        st.button("Open", key=f"open_{key}_{item['name']}", width="stretch", disabled=item is saved,
+                  on_click=open_asset, args=(kind, name, item["name"], False))
 
 
 if "name" in st.query_params:  # a link from the World page
     link = st.query_params.to_dict()
     ui.open_world(link["world"])
-    st.session_state.current_asset = (link["type"], link["name"])
+    open_asset(link["type"], link["name"], link["variation"], False)
     st.query_params.clear()
 
 world = ui.pick_world()
 data = api.view_world(world=world)
-if not data["assets"]:
-    ui.show_notice()
-    st.info(f"No assets in **{world}** yet. Create one from the World page.")
-    st.stop()
 assets = {(asset["type"], asset["name"]): asset for asset in data["assets"]}
-current = st.session_state.current_asset if st.session_state.current_asset in assets else next(iter(assets))
-kind, name = st.session_state.current_asset = st.sidebar.selectbox(
-    "Asset", list(assets), index=list(assets).index(current),
-    format_func=lambda choice: f"{choice[0].capitalize()} · {choice[1]}")
-asset, key, target = assets[kind, name], f"{kind}_{name}", {"world": world, "kind": kind, "name": name}
+choices = [(*found, variation["name"], False) for found, asset in assets.items() for variation in asset["variations"]]
+current = st.session_state.current_asset
+if current and current[3] and (not current[1] or (*current[:3], False) in choices):
+    choices.insert(0, current)  # what is being created, next to what is saved
+elif current not in choices:
+    choices = choices or [("character", "", "", True)]
+    # After a deletion, another variation of the same asset.
+    current = next((choice for choice in choices if current and choice[:2] == current[:2]), choices[0])
 
-st.title(name)
+
+def choice_label(choice: tuple) -> str:
+    found, called, variation, is_new = choice
+    if is_new:
+        return f"New {found}" if not called else f"New variation of {called}"
+    return called + f" · {variation}" * (len(assets[found, called]["variations"]) > 1) + f" ({found})"
+
+
+#: ``new``: not saved yet; ``name`` and ``label`` are then of the variation it starts from, or empty.
+kind, name, label, new = st.session_state.current_asset = st.sidebar.selectbox(
+    "Asset", choices, index=choices.index(current), format_func=choice_label)
+asset = assets.get((kind, name))
+saved = next((item for item in asset["variations"] if item["name"] == label), None) if asset else None
+based_on = label if new else saved["based_on"]
+base = next((item for item in asset["variations"] if item["name"] == based_on), None) if asset else None
+key, target = f"{world}_{kind}_{name}_{label}_{new}", {"world": world, "kind": kind, "name": name}
+options = api.options()
+
+st.title(choice_label((kind, name, label, True)) if new else f"{name} · {label}")
 st.caption(f"{kind.capitalize()} in **{world}** · {SHAPES[kind]}, high quality")
 ui.show_notice()
 ui.render_panel(data)
-details()
-options = api.options()
+if not new:
+    picture()
+
+name_column, label_column = st.columns(2)
+new_name = name_column.text_input(
+    "Name", name, key=f"name_{key}", placeholder=f"{kind}_name", disabled=new and bool(name),
+    help="Used in scripts, which follow a new name. Every variation shares it.")
+new_label = label_column.text_input(
+    "Variation", ("" if name else "original") if new else label, key=f"label_{key}", disabled=not new,
+    placeholder="night" if kind == "location" else "older",
+    help=f"Tells the versions of one {kind} apart. It cannot be changed later.")
+# The saved text is in the key, so the box shows it anew when it changes in the chat or another tab.
+written = saved["description"] if saved else ""
+description = st.text_area("Description", written, height=140, key=f"description_{key}_{written}",
+                           help="Everything it looks like. The art style comes from the world.")
+if new and base:
+    st.caption(f"Copied from **{name} · {label}**. Change what is different: the rest stays as in its image.")
+if kind == "character":
+    checklist()
+uploads = references()
+
 models = options["image_models"]
 st.session_state.setdefault("asset_model", options["default_model"])
 model = st.session_state.asset_model = st.selectbox(
-    "Model", list(models), index=list(models).index(st.session_state.asset_model), format_func=models.get,
-    help="Draws every image generated or regenerated on this page.")
-price = ui.money(data["image_prices"][model])
-st.divider()
-title, regenerate = st.columns([3, 1])
-title.subheader("Variations")
-if asset["variations"]:
-    regenerate.button("Regenerate all", width="stretch", on_click=draw,
-                      args=[{"variation": variation["name"]} for variation in asset["variations"]],
-                      help=f"{len(asset['variations'])} images at about {price} each: the preferred one first, then "
-                           "the rest from it.")
-else:
-    st.info("No images yet.")
-for item in ui.grid(asset["variations"]):
-    variation_card(item)
-st.divider()
-new_variation()
+    "Model", list(models), index=list(models).index(st.session_state.asset_model), format_func=models.get)
+ready = new_name.strip() and new_label.strip() and description.strip() and len(uploads) <= max(
+    0, options["max_uploads"] - bool(base) - (0 if new else len(saved["references"])))
+changed = new or uploads or (new_name.strip(), description.strip()) != (name, written)
+generate, only_save, prefer, delete = st.columns([3, 2, 2, 1])
+verb = "Regenerate" if not new and saved["media"] else "Generate"
+if generate.button(f"{verb} · {ui.money(data['image_prices'][model])}", type="primary", disabled=not ready,
+                   width="stretch", help="Saves the page, then draws it. An older image stays on disk."):
+    if done := save() if changed else (name, label):
+        st.session_state.pop("notice", None)  # the render panel says what is happening
+        ui.generate(world, {"kind": "asset", "id": done[0], "asset_type": kind, "variation": done[1]}, model=model)
+    st.rerun()
+if only_save.button("Save", disabled=not (ready and changed), width="stretch", help="Without generating."):
+    save()
+    st.rerun()
+if not new:
+    prefer.button("Make preferred", icon=":material/star:", disabled=label == asset["preferred"], width="stretch",
+                  help="Scripts that name the asset without a variation use this image.", on_click=ui.act,
+                  args=(f"**{label}** is now preferred.", "edit_asset"), kwargs={**target, "preferred": label})
+    with delete:
+        ui.delete_variation(world, asset, saved)
+    st.divider()
+    variations()

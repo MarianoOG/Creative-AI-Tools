@@ -20,7 +20,7 @@ main.append(h("div", { className: "selectors" }, h("label", {}, "Asset", asset),
 paint();
 
 const chosen = () => ({ world: view.world, asset_type: view.asset.type, name: view.asset.name,
-  ...(view.asset.variation ? { variation: view.asset.variation } : {}) });
+  variation: view.asset.variation });
 
 async function load(args) {
   const mine = ++latest;
@@ -58,7 +58,7 @@ async function generate() {
   try {
     await call("generate", { world: view.world, budget_usd: Math.ceil(view.price_usd * 1000) / 1000,
       image_model: view.image_model, targets: [{ kind: "asset", id: target.name, asset_type: target.type,
-        ...(target.variation ? { variation: target.variation } : {}) }] });
+        variation: target.variation }] });
   } catch (failure) {
     error = failure.message;
   }
@@ -107,7 +107,7 @@ function paint({ keep = false } = {}) {
     ? (rendering.seconds === null ? "Waiting its turn…" : `Rendering… ${rendering.seconds} s`)
     : !item.media ? "No image yet" : shown.failed ? "The image could not be loaded" : shown.src ? "" : "Loading…";
   state.hidden = !state.textContent;
-  description.textContent = item ? item.change ? `${item.change} ${item.description}` : item.description : "";
+  description.textContent = item?.description ?? "";
   problem.textContent = error || (item && !rendering && view.error ? `The last render failed: ${view.error}` : "");
   problem.hidden = !problem.textContent;
   detail.textContent = item ? view.model_label : "";

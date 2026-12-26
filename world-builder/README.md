@@ -15,8 +15,8 @@ elsewhere, such as music or on-screen text (Gemini).
 
 | Page | What you do there |
 | --- | --- |
-| World | Create assets and pieces, see what the world has spent |
-| Asset | Check that a character's text says all its sheet needs, generate an asset's variations from its description and your reference images, and pick the preferred one |
+| World | Create assets and pieces, see every asset with its variations, and what the world has spent |
+| Asset | Describe one image of an asset, add reference images, check that a character's text says all its sheet needs, and generate it. A new variation is the same page, filled in from another one and drawn from its image |
 | Script | Write the screenplay, preview it, see its problems, restore an older version |
 | Storyboard | Tag shots, generate frames, export them. In a still piece, check each scene |
 | Video | Set each clip's length and references, check it, generate it, export the clips |
@@ -81,7 +81,7 @@ There is no database. Everything is in `data/assets/` at the repository root (`D
 - Nothing is overwritten or erased. A new render is a new file, and a deleted world or piece moves to a hidden `.deleted/`.
 - A frame or clip keeps a fingerprint of what it was made from. When that changes, it is marked out of date.
 - An edited shot keeps its id, and so its frame, unless it is rewritten beyond recognition.
-- `mara` is an asset's preferred image, `mara:older` one variation.
+- `mara` is an asset's preferred image, `mara:older` one variation. Each variation has its own description and references.
 - A script edited in another app needs **Reprocess file** on the Script page, which gives ids to what was added.
 - Worlds from before `world.json`, and pieces from before `script.fountain` or in an `episodes/` folder, are not read. Open
   them once with commit `d7af8eb`, which converts them.

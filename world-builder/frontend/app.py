@@ -12,7 +12,7 @@ st.html(Path(__file__).with_name("style.css"))
 
 st.session_state.setdefault("current_world", None)
 st.session_state.setdefault("current_piece", None)
-st.session_state.setdefault("current_asset", None)  # (type, name)
+st.session_state.setdefault("current_asset", None)  # (type, name, variation, whether it is new): see asset.py
 st.session_state.setdefault("drafts", {})  # (world, piece) -> the script as edited and not saved
 
 page = st.navigation({

@@ -32,7 +32,8 @@ World Builder makes videos (or illustrated stills) in worlds with one visual sty
 Work in this order, and stop after each step to show the result and ask the person before going on:
 1. World: view_world, then save_world (style, context). Every render uses the style.
 2. Assets: save_assets (characters, locations, objects), check_character until nothing is left out, generate their \
-images, look at them, correct the description, regenerate.
+images, look at them, correct the description, regenerate. Another version of one (older, at night) is a variation: the \
+same steps, with its own whole description.
 3. Script: write it with save_script, in Fountain. An episode is a "piece".
 4. Check: check_piece says what the text leaves out, which assets are missing and what to build in the edit. Fix \
 the script and check again until it is right: words are free, renders are not.
@@ -160,19 +161,18 @@ def show_asset(
         raise ValueError(f"no {asset_type or 'asset'} called {name!r}" if name else
                          f"This world has no {asset_type or 'asset'} yet.")
     asset = found[0]
-    chosen = worlds.find_variation(asset, variation or asset["preferred"]) if variation or asset["preferred"] else {}
-    label = chosen.get("name")
-    model = chosen["provider"] if chosen.get("provider") in MODELS else DEFAULT_MODEL
+    chosen = worlds.find_variation(asset, variation or asset["preferred"])
+    model = chosen["provider"] if chosen["provider"] in MODELS else DEFAULT_MODEL
 
     def mine(job: dict) -> bool:
-        kind, _, drawn = job["detail"].partition(" ")
-        return (job["kind"], job["unit"], kind) == ("asset", asset["name"], asset["type"]) and label in (None, drawn)
+        drawn = f"{asset['type']} {chosen['name']}"
+        return (job["kind"], job["unit"], job["detail"]) == ("asset", asset["name"], drawn)
 
     last = next(filter(mine, view["last_renders"]), None)
     return _show({
         "world": world, "assets": [_only(item, "type", "name") for item in view["assets"]],
-        "asset": _only(asset, "type", "name", "description", "preferred") | {
-            "variation": label, "change": chosen.get("description", ""), "media": chosen.get("media"),
+        "asset": _only(asset, "type", "name", "preferred") | _only(chosen, "description", "media") | {
+            "variation": chosen["name"],
             "variations": [item["name"] for item in asset["variations"]]},
         "image_model": model, "model_label": MODELS[model]["label"].partition(" (")[0],
         "price_usd": view["image_prices"][model], "rendering": next(filter(mine, view["rendering"]), None),
@@ -182,24 +182,30 @@ def show_asset(
 class AssetEdit(BaseModel):
     type: Kind
     name: str
-    description: str | None = Field(None, description="What it looks like, in concrete visual words (not the style, "
-                                    "which comes from the world). Required for a new asset.")
+    variation: str | None = Field(None, description="Another version of it (`older`, `night`). A new one is drawn from "
+                                  "the image of the preferred one. Leave out for the preferred one.")
+    description: str | None = Field(None, description="Everything it looks like, in concrete visual words (not the "
+                                    "style, which comes from the world). Required for a new asset or variation, which "
+                                    "starts from the preferred one's text with what is different changed in it.")
     preferred: str | None = Field(None, description="The variation scripts use when they name only the asset.")
     new_name: str | None = None
 
 
 @tool("Save assets", WRITE)
 def save_assets(world: str, assets: list[AssetEdit]) -> str:
-    """Create or change characters, locations and objects, many at once. Free: images come from `generate`. An asset
-    that exists (same type and name) is changed; renaming one updates every script."""
+    """Create or change characters, locations and objects, and their variations, many at once. Free: images come from
+    `generate`. One that exists (same type, name and variation) is changed; renaming an asset updates every script."""
     saved, failed = [], []
     for asset in assets:
         try:
-            if not worlds.called(worlds.read_world(world)[worlds.KINDS[asset.type]], asset.name) \
-                    and not (asset.preferred or asset.new_name):
-                actions.create_asset(world, asset.type, asset.name, asset.description or "")
+            found = worlds.called(worlds.read_world(world)[worlds.KINDS[asset.type]], asset.name)
+            is_new = asset.variation and not worlds.called(found["variations"], asset.variation) if found else True
+            if is_new and not (asset.preferred or asset.new_name):
+                actions.create_asset(world, asset.type, asset.name, asset.description or "",
+                                     asset.variation or worlds.FIRST, found and found["preferred"])
             else:
-                actions.edit_asset(world, asset.type, asset.name, asset.description, asset.preferred, asset.new_name)
+                actions.edit_asset(world, asset.type, asset.name, asset.variation, asset.description, asset.preferred,
+                                   asset.new_name)
             saved.append(asset.new_name or asset.name)
         except ValueError as error:
             failed.append(f"{asset.name}: {error}")
@@ -209,11 +215,13 @@ def save_assets(world: str, assets: list[AssetEdit]) -> str:
 @tool("Check a character", WRITE)
 def check_character(
     world: str, name: str,
-    change: Annotated[str, Field(description="For a new variation: what is different from the preferred image.")] = "",
+    variation: Annotated[str | None, Field(description="Leave out for the preferred one.")] = None,
 ) -> str:
-    """Check a character, or a new variation of it, before paying for its image, nearly free: what the text leaves out,
-    such as the clothing or the colours."""
-    return _text({"text_leaves_out": actions.check_character(world, name, change)})
+    """Check a character's saved description before paying for its image, nearly free: what it leaves out, such as the
+    clothing or the colours."""
+    asset = worlds.find_asset(worlds.read_world(world), "character", name)
+    description = worlds.find_variation(asset, variation or asset["preferred"])["description"]
+    return _text({"text_leaves_out": actions.check_character(description)})
 
 
 # --- the script -------------------------------------------------------------------------------------
@@ -374,11 +382,12 @@ def look(
             if not target.asset_type:
                 raise ValueError(f"Give the asset_type of {target.id!r}.")
             asset = worlds.find_asset(worlds.read_world(world), target.asset_type, target.id)
+            variation = worlds.find_variation(asset, target.variation or asset["preferred"])
             if target.kind == "reference":
-                files = worlds.reference_files(world, worlds.references_of(asset)) or [None]
-                found += [(f"Reference {number} of {asset['name']}", file) for number, file in enumerate(files, 1)]
+                files = worlds.reference_files(world, variation) or [None]
+                found += [(f"Reference {number} of {asset['name']} ({variation['name']})", file)
+                          for number, file in enumerate(files, 1)]
                 continue
-            variation = worlds.find_variation(asset, target.variation or asset["preferred"] or "original")
             found.append((f"{asset['name']} ({variation['name']})",
                           worlds.image_file(world, target.asset_type, variation)))
             continue
@@ -423,13 +432,14 @@ def remove(world: str, what: Literal["world", "piece", "asset", "variation"],
 # --- for the app only ----------------------------------------------------------------------------------
 
 @tool("Change an asset's references", WRITE, app=APP_URI, visibility=["app"])
-def edit_references(world: str, asset_type: Kind, name: str, add: str | None = None,
+def edit_references(world: str, asset_type: Kind, name: str, variation: str | None = None, add: str | None = None,
                     remove: str | None = None) -> CallToolResult:
-    """For the app only: add an uploaded image (base64) to an asset's references, or remove one by its name."""
+    """For the app only: add an uploaded image (base64) to the references of an asset's variation, or remove one by its
+    name."""
     if add:
-        actions.add_reference(world, asset_type, name, add)
+        actions.add_reference(world, asset_type, name, add, variation)
     if remove:
-        actions.remove_reference(world, asset_type, name, remove)
+        actions.remove_reference(world, asset_type, name, remove, variation)
     return _show(_world(world), "Saved.")
 
 

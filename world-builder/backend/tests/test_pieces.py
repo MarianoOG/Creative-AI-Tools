@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from conftest import SCRIPT, finish, jpeg, render, shots
+from conftest import SCRIPT, finish, jpeg, render, shots, vary
 
 from app import actions, checks, pieces, worlds
 from app.files import WORLDS_DIR
@@ -65,7 +65,7 @@ def test_a_check_only_adds_tags_and_leaves_hand_made_ones(world, piece, jev):
 
 def test_a_check_picks_the_variation_the_text_asks_for(world, piece):
     render(world, {"kind": "asset", "id": "mara", "asset_type": "character"})
-    render(world, {"kind": "asset", "id": "mara", "asset_type": "character", "variation": "older", "change": "Grey."})
+    render(world, vary(world))
     actions.save_script(world, piece, SCRIPT.replace("Mara walks", "The older Mara walks"))
     actions.check_piece(world, piece)
     assert shots(world, piece)[0]["characters"] == ["mara:older"]
@@ -209,8 +209,7 @@ def test_renaming_an_asset_keeps_everything_current(world, piece):
 
 
 def test_deleting_an_asset_or_variation_updates_the_scripts(world, piece):
-    for variation in (None, "older"):
-        render(world, {"kind": "asset", "id": "mara", "asset_type": "character", "variation": variation})
+    render(world, {"kind": "asset", "id": "mara", "asset_type": "character"}, vary(world))
     first = shots(world, piece)[0]["id"]
     actions.edit_piece(world, piece, shots=[{"id": first, "characters": ["mara:older"]}])
     mara = actions.view_world(world)["assets"][0]

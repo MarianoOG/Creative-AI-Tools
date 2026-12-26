@@ -1,5 +1,6 @@
 """Worlds and their assets: what a rename or a delete does to paid work, and files that are damaged."""
 
+import json
 import threading
 import time
 
@@ -7,7 +8,7 @@ import httpx
 import pytest
 
 from app import actions, renders, runware, worlds
-from conftest import finish, render, shots
+from conftest import finish, render, shots, vary
 
 ASSETS = [{"kind": "asset", "asset_type": kind, "id": name}
           for kind, name in (("character", "mara"), ("location", "kitchen"), ("object", "lantern"))]
@@ -40,10 +41,11 @@ def current(world, piece):
     lambda world: actions.remove(world, kind="character", name="mara", variation="older")])
 def test_an_asset_keeps_its_name_while_something_renders(world, held, change):
     """The render looks for the asset it started with: without it, the image is paid for and lost."""
-    actions.generate(world, [actions.Target(**ASSETS[0], variation="older", change="She is sixty.")])
+    vary(world)
+    actions.generate(world, [actions.Target(**ASSETS[0])])
     with pytest.raises(ValueError, match="rendering"):
         change(world)
-    actions.edit_asset(world, "character", "mara", "A tall girl.", new_name="mara")  # no rename: nothing to refuse
+    actions.edit_asset(world, "character", "mara", description="A tall girl.", new_name="mara")  # no rename: nothing to refuse
     held()
     assert ended(world) == [None]
     assert actions.view_world(world)["assets"][0]["media"]
@@ -122,3 +124,37 @@ def test_a_folder_without_a_script_hides_only_itself(world, piece):
     assert world in [found["name"] for found in actions.list_worlds()]
     assert [found["name"] for found in actions.view_world(world)["pieces"]] == [piece]
     actions.edit_asset(world, "character", "mara", new_name="Lena")
+
+
+def test_a_variation_needs_its_own_name_and_an_asset_goes_with_its_last_one(world):
+    vary(world)
+    for arguments, words in ((("mara", "A girl."), "already exists"),
+                             (("mara", "A girl.", "Older", "original"), "already has a variation"),
+                             (("mara", "A girl.", "young", "nobody"), "no variation"),
+                             (("nobody", "A girl.", "young", "original"), "no character"), (("lena", " "), "needs")):
+        with pytest.raises(ValueError, match=words):
+            actions.create_asset(world, "character", *arguments)
+    actions.remove(world, kind="character", name="mara", variation="original")
+    mara = actions.view_world(world)["assets"][0]
+    assert mara["preferred"] == "older" and mara["variations"][0]["based_on"] is None
+    actions.remove(world, kind="character", name="mara", variation="older")
+    assert [asset["name"] for asset in actions.view_world(world)["assets"]] == ["kitchen", "lantern"]
+
+
+def test_a_world_saved_before_variations_had_their_own_description_is_read(world):
+    file = worlds.world_folder(world) / "world.json"
+    file.write_text(json.dumps({"style": "Ink.", "characters": [
+        {"name": "mara", "description": "A girl.", "preferred": "original", "variations": [
+            {"name": "older", "description": "Grey hair.", "provider": "flux-3", "image": "b.jpg", "references": []},
+            {"name": "original", "description": "", "provider": "flux-3", "image": "a.jpg", "references": ["r.jpg"]},
+            {"name": "wet", "description": "", "image": "c.jpg"}]},
+        {"name": "lena", "description": "A sailor.", "references": ["l.jpg"]}]}))
+    for _ in range(2):  # as it was, then as it is saved now
+        mara, lena = worlds.read_world(world)["characters"]
+        assert [(item["description"], item["based_on"], item["image"]) for item in mara["variations"]] == [
+            ("A girl.\n\nGrey hair.", "original", "b.jpg"), ("A girl.", None, "a.jpg"),
+            ("A girl.\n\nVersion: wet", "original", "c.jpg")]
+        assert mara["preferred"] == "original" and mara["variations"][1]["references"] == ["r.jpg"]
+        assert (lena["preferred"], lena["variations"][0]["description"], lena["variations"][0]["references"]) == (
+            "original", "A sailor.", ["l.jpg"])
+        actions.edit_world(world, context="Saved again.")

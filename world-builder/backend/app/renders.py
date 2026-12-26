@@ -15,7 +15,6 @@ from pydantic import BaseModel, Field
 
 from app import pieces, prompts, runware, worlds
 from app.files import DATA_DIR
-from app.fountain import slug
 from app.worlds import KINDS, Kind
 
 
@@ -100,10 +99,8 @@ class Target(BaseModel):
     kind: Literal["asset", "frame", "clip"]
     id: str = Field(description="The asset's name, or the id of the shot (frame) or clip from view_piece.")
     asset_type: Kind | None = Field(None, description="For an asset.")
-    variation: str | None = Field(None, description="For an asset: a new or existing variation (`older`, `night`). "
-                                  "Leave out for its preferred image.")
-    change: str = Field("", description="For a new variation: what is different from the preferred image.")
-    references: list[str] = Field([], description="For a new variation: names of files the app uploaded.")
+    variation: str | None = Field(None, description="For an asset: one of its variations (`older`, `night`). Leave out "
+                                  "for its preferred image.")
 
 
 def price(world: str, model: str, resolution: str) -> float:
@@ -118,60 +115,57 @@ def plan(world: str, targets: list[Target], piece: str | None, model: str | None
     if not (style := worlds.read_world(world)["style"]):
         raise ValueError("This world has no style yet: write one in World settings.")
     jobs = {}
-    first = {}  # asset -> the job of the image its other variations are drawn from
     for target in targets:
         if target.kind == "asset":
-            job, is_first = _asset_job(world, target, model or runware.DEFAULT_MODEL, first)
-            if is_first:
-                first[target.asset_type, job.unit] = job
+            job = _asset_job(world, target, model or runware.DEFAULT_MODEL, style)
         elif not piece:
             raise ValueError("Give the piece of these frames and clips.")
         else:
             job = (_frame_job if target.kind == "frame" else _clip_job)(world, piece, target.id, style, model)
         jobs.setdefault(job.key, job)
     for job in jobs.values():
-        main = first.get((job.detail.split(" ")[0], job.unit)) if job.kind == "asset" else None
-        job.after = main if main is not job else None
-    return sorted(jobs.values(), key=lambda job: job.after is not None)  # what others wait for goes first
+        if job.kind == "asset":
+            _wait_for_base(world, job, jobs)
+    return sorted(jobs.values(), key=_waits_for)  # what others wait for goes first
 
 
-def _asset_job(world: str, target: Target, model: str, first: dict) -> tuple[Job, bool]:
-    """One variation of an asset: again if it exists, else as a new one. Also returns whether it is the image the
-    others are drawn from."""
+def _wait_for_base(world: str, job: Job, jobs: dict[tuple, Job]) -> None:
+    """Draw a variation after the one it is based on, when both are in ``jobs``; else that one needs an image."""
+    kind, _, variation = job.detail.partition(" ")
+    asset = worlds.find_asset(worlds.read_world(world), kind, job.unit)
+    if based_on := worlds.find_variation(asset, variation)["based_on"]:
+        job.after = jobs.get(("asset", None, job.unit, f"{kind} {based_on}"))
+        if not job.after and not worlds.image_file(world, kind, worlds.find_variation(asset, based_on)):
+            raise ValueError(f"{job.what} is drawn from {job.unit} ({based_on}), which has no image yet: generate that "
+                             "one first, or both together.")
+
+
+def _waits_for(job: Job) -> int:
+    return 1 + _waits_for(job.after) if job.after else 0
+
+
+def _asset_job(world: str, target: Target, model: str, style: str) -> Job:
+    """One variation of an asset, from its description, its references and the image it is based on."""
     if not target.asset_type:
         raise ValueError(f"Give the asset_type of {target.id!r}.")
     kind, asset = target.asset_type, worlds.find_asset(worlds.read_world(world), target.asset_type, target.id)
-    name, main = asset["name"], asset["preferred"]
-    has_image = main or (kind, name) in first
-    variation = slug(target.variation or "") or main
-    if kind == "location" and not has_image:
-        variation = "panorama"  # always the whole place first
-    variation = variation or "original"
-    saved = worlds.named(asset["variations"], variation)
-    if saved and (target.change or target.references):
-        raise ValueError(f"{name!r} already has a variation called {variation!r}. Give the new one another name.")
-    change = saved["description"] if saved else target.change.strip()
-    if kind == "location" and has_image and not saved and not change:
-        raise ValueError("Describe what is different in this variation of the location.")
-    uploads = saved["references"] if saved else [*(asset["references"] if not has_image else []), *target.references]
+    chosen = worlds.find_variation(asset, target.variation or asset["preferred"])
+    name, variation, based_on = asset["name"], chosen["name"], chosen["based_on"]
+    uploads = worlds.reference_files(world, chosen)
+    prompt = prompts.asset_prompt(kind, chosen["description"], style, anchored=bool(based_on), references=bool(uploads))
 
     def run() -> None:
-        data = worlds.read_world(world)
-        asset = worlds.find_asset(data, kind, name)
-        design = worlds.image_file(world, kind, worlds.named(asset["variations"], asset["preferred"]))
-        anchor = [design] if design and asset["preferred"] != variation else []
-        references = anchor + worlds.reference_files(world, {"references": uploads})
-        file = runware.draw(
-            world, kind, f"{name}-{variation}", prompts.asset_prompt(
-                kind, asset, variation, change, data["style"], anchored=bool(anchor), references=bool(references)),
-            worlds.world_folder(world) / KINDS[kind], model, references,
-            "landscape" if kind == "object" else "panorama", "2K")
-        worlds.save_variation(world, kind, name, {"name": variation, "description": change, "provider": model,
-                                                  "image": file.name, "references": uploads})
+        now = worlds.find_asset(worlds.read_world(world), kind, name)  # its base may have been drawn just before
+        design = worlds.image_file(world, kind, worlds.find_variation(now, based_on)) if based_on else None
+        if based_on and not design:
+            raise RuntimeError(f"the image it is drawn from, {name} ({based_on}), is gone")
+        file = runware.draw(world, kind, f"{name}-{variation}", prompt, worlds.world_folder(world) / KINDS[kind], model,
+                            [design, *uploads] if design else uploads, "landscape" if kind == "object" else "panorama",
+                            "2K")
+        worlds.save_image(world, kind, name, variation, model, file.name)
 
-    job = Job(world, f"{name} ({variation})", "asset", name, price(world, model, "2K"), run,
-              detail=f"{kind} {variation}")
-    return job, variation == main or not has_image
+    return Job(world, f"{name} ({variation})", "asset", name, price(world, model, "2K"), run,
+               detail=f"{kind} {variation}")
 
 
 def _frame_job(world: str, piece: str, shot_id: str, style: str, model: str | None) -> Job:
@@ -204,9 +198,7 @@ def _cast(world: str, scene: dict, shot: dict, without_image: list[str]) -> list
             name, _, variation = tag.partition(":")
             line = f"{name.replace('_', ' ')} ({kind})"
             if tag in without_image and (asset := worlds.named(data[list_], name)):
-                saved = worlds.named(asset["variations"], variation) or {"description": ""}
-                words = [asset["description"], saved["description"] and f"{variation}: {saved['description']}"]
-                line = ": ".join(filter(None, [line, ". ".join(filter(None, words))]))
+                line += f": {(worlds.named(asset['variations'], variation) or worlds.preferred(asset))['description']}"
             lines.append(line)
     return lines
 
