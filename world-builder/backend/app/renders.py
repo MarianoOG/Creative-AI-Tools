@@ -227,7 +227,8 @@ def _clip_job(world: str, piece: str, clip_id: str, style: str, _model: str | No
         file = runware.film(world, f"{clip_id}-clip", prompt, pieces.piece_folder(world, piece) / "clips",
                             [DATA_DIR / ref["path"] for ref in clip["references"]], view["aspect_ratio"],
                             clip["seconds"])
-        pieces.save_render(world, piece, "clips", clip_id, video=f"clips/{file.name}", video_hash=clip["hash"])
+        pieces.save_render(world, piece, "clips", clip_id, video=f"clips/{file.name}", video_hash=clip["hash"],
+                           video_ratio=view["aspect_ratio"])
 
     return Job(world, f"Clip {clip['number']} ({clip['title']}, {clip['seconds']} s)", "clip", clip_id,
                clip["price_usd"], run, piece)

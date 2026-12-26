@@ -10,6 +10,7 @@ in it". Editors never see these notes (:func:`strip_notes`); saving puts them ba
 """
 
 import re
+import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
 
@@ -17,20 +18,35 @@ from difflib import SequenceMatcher
 NOTE_KEYS = {"locations": "loc", "characters": "chars", "objects": "objs"}
 #: How alike (0 to 1) an edited shot or scene must be to a saved one to keep its id.
 SIMILAR = 0.5
+#: How many saved shots an edited one is compared with letter by letter, which is slow: those with most words in common.
+CANDIDATES = 5
 
 _APP_NOTE = re.compile(r"[ \t]*\[\[wb:([^\]\n]*)\]\]")
 _USER_NOTE = re.compile(r"\[\[.*?\]\]", re.S)
 _BONEYARD = re.compile(r"/\*.*?\*/", re.S)
 _HEADING = re.compile(r"^(INT|EXT|EST|INT\.?/EXT|I/E)[.\s]", re.I)
 _SCENE_NUMBER = re.compile(r"\s*#[\w.\-]+#\s*$")
-_TITLE_KEY = re.compile(r"^([A-Za-z][A-Za-z ]*):(.*)$")
+_TITLE_KEY = re.compile(r"^([^\W\d_](?:[^\W\d_]| )*):(.*)$")
+#: These two are matched against a line without its accents.
 _HEADING_LIKE = re.compile(
-    r"^[A-Z0-9 .'/&,]+ - .*(DAY|NIGHT|MORNING|EVENING|AFTERNOON|DAWN|DUSK|LATER|CONTINUOUS|SAME)$")
+    r"^[A-Z0-9 .'/&,]+ - .*(DAY|NIGHT|MORNING|EVENING|AFTERNOON|DAWN|DUSK|LATER|CONTINUOUS|SAME"
+    r"|DIA|NOCHE|MANANA|TARDE|AMANECER|ATARDECER)$")
 _NAME_ALONE = re.compile(r"[A-Z][A-Z0-9 .'\-]*(\s*\(.*\))?")
 
 
+def _plain(text: str) -> str:
+    """``text`` without its accents: ``María`` -> ``Maria``."""
+    letters = unicodedata.normalize("NFD", text.translate(str.maketrans("łŁøØđĐ", "lLoOdD")))
+    return "".join(char for char in letters if not unicodedata.combining(char))
+
+
 def slug(name) -> str:
-    """A name as files and tags spell it: ``Mara Jones`` -> ``mara_jones``."""
+    """A name as files and tags spell it: ``María Jones`` -> ``maria_jones``."""
+    return old_slug(_plain(str(name)))
+
+
+def old_slug(name) -> str:
+    """How names with accents were spelled before (``María`` -> ``mar_a``), as they still are in older worlds."""
     return re.sub(r"[^a-z0-9]+", "_", str(name).lower()).strip("_")
 
 
@@ -109,9 +125,10 @@ def parse(text: str) -> dict:
                  f"This {what} is never closed with {closer}, so it is read as text.")
 
     page, at = {}, 0
-    if _TITLE_KEY.match(lines[0]):
-        at, key = end_of_paragraph(0), None
-        for line in clean.split("\n")[:at]:
+    top = next((number for number, line in enumerate(lines) if line), 0)
+    if _TITLE_KEY.match(lines[top]):
+        at, key = end_of_paragraph(top), None
+        for line in clean.split("\n")[top:at]:
             if match := _TITLE_KEY.match(line):
                 key = match[1].strip().lower()
                 page[key] = match[2].strip()
@@ -124,7 +141,7 @@ def parse(text: str) -> dict:
 
     while at < len(lines):
         line, start, scene = lines[at], at, scenes[-1] if scenes else None
-        after_blank = at == 0 or not lines[at - 1]
+        after_blank = at == 0 or not lines[at - 1] or lines[at - 1].startswith(("#", "="))  # those are one line each
         end = end_of_paragraph(at)
         at += 1
         if not line or line.startswith("==="):
@@ -186,13 +203,14 @@ def parse(text: str) -> dict:
 
 def _warn_line(line: str, number: int, alone: bool, warn) -> None:
     """Say so when a line was probably meant as something else than it is read as."""
-    if _HEADING_LIKE.match(line):
+    plain = _plain(line)
+    if _HEADING_LIKE.match(plain):
         warn(number, "This looks like a scene heading. Start it with INT. or EXT. (or a period) so it is read as one.")
     elif not alone or line.endswith("TO:"):
         return
     elif line.isupper() and line.endswith(":"):
         warn(number, "Transitions end in TO: (CUT TO:). Start the line with > to make any other line one.")
-    elif _NAME_ALONE.fullmatch(line) and len(_cue_words(line).split()) <= 3 and not line.endswith("."):
+    elif _NAME_ALONE.fullmatch(plain) and len(_cue_words(line).split()) <= 3 and not line.endswith("."):
         warn(number, "A name on its own, with a blank line under it, is read as action. Put what they say on the next "
              "line, with no blank line in between.")
 
@@ -215,12 +233,18 @@ def shot_text(shot: dict) -> str:
     return "\n".join([shot["action"], *said]).strip()
 
 
+def speaker_names(said: dict) -> set:
+    """What the character who says a line of dialogue can be called in the world."""
+    return {said["character"], old_slug(_cue_words(said["cue"]))}
+
+
 def rename_cues(text: str, old: str, new: str) -> str:
     """Rename every dialogue cue of character ``old`` (``OLD CRAB (V.O.)`` -> ``CRAB BOSS (V.O.)``)."""
     lines = ["", *text.split("\n"), ""]
     for at in range(1, len(lines) - 1):
         name = _cue_words(lines[at])
-        if not lines[at - 1].strip() and lines[at + 1].strip() and _is_cue(lines[at].strip()) and slug(name) == old:
+        if not lines[at - 1].strip() and lines[at + 1].strip() and _is_cue(lines[at].strip()) \
+                and old in (slug(name), old_slug(name)):
             lines[at] = lines[at].replace(name, new.replace("_", " ").upper(), 1)
     return "\n".join(lines[1:-1])
 
@@ -245,19 +269,56 @@ def _alike(a: str, b: str) -> float:
     return SequenceMatcher(None, a, b, autojunk=False).ratio()
 
 
-def _pair_shots(old: list, new: list) -> tuple[dict, set]:
+def _alike_shots(a: dict, b: dict) -> float:
+    """How alike two shots are: in all their words, or in their action alone, whatever is now said in them."""
+    whole = _alike(shot_text(a), shot_text(b))
+    return max(whole, _alike(a["action"], b["action"])) if a["dialogue"] or b["dialogue"] else whole
+
+
+def _words_shared(a: dict, b: dict) -> float:
+    """A quick guess of :func:`_alike_shots`."""
+    found = []
+    for one, other in ((shot_text(a), shot_text(b)), (a["action"], b["action"])):
+        one, other = Counter(one.lower().split()), Counter(other.lower().split())
+        found.append((one & other).total() / max(one.total() + other.total(), 1))
+    return max(found)
+
+
+def _pair_in_order(old: list, new: list) -> dict:
+    """New shot index -> the saved one it was, in the same order: the pairs that are most alike in all, not each shot
+    on its own, or a new shot could take the place of the one after it."""
+    alike = [[0] * len(new) for _ in old]
+    for j, shot in enumerate(new):
+        for i in sorted(range(len(old)), key=lambda i: -_words_shared(old[i], shot))[:CANDIDATES]:
+            score = _alike_shots(old[i], shot)
+            alike[i][j] = score if score >= SIMILAR else 0
+    best = [[0] * (len(new) + 1) for _ in range(len(old) + 1)]  # the most that the shots from here on can add up to
+    for i in reversed(range(len(old))):
+        for j in reversed(range(len(new))):
+            best[i][j] = max(best[i + 1][j], best[i][j + 1], best[i + 1][j + 1] + alike[i][j])
+    pairs, i, j = {}, 0, 0
+    while i < len(old) and j < len(new):
+        if best[i][j] == best[i + 1][j]:
+            i += 1
+        elif best[i][j] == best[i][j + 1]:
+            j += 1
+        else:
+            pairs[j] = i
+            i, j = i + 1, j + 1
+    return pairs
+
+
+def _pair_shots(old_shots: list, new_shots: list) -> tuple[dict, set]:
     """New shot index -> the saved one it was, and which of them moved. Equal runs first; between them, an edited
-    shot is the saved one it is most like, in order; then a saved shot found unchanged elsewhere has moved."""
+    shot is a saved one it is like, in order; then a saved shot found unchanged elsewhere has moved."""
+    old, new = ([shot_text(shot) for shot in shots] for shots in (old_shots, new_shots))
     pairs, moved = {}, set()
     for tag, i1, i2, j1, j2 in SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
         if tag == "equal":
             pairs.update(zip(range(j1, j2), range(i1, i2)))
         elif tag == "replace":
-            first = i1  # never pair with a saved shot before the last one paired
-            for j in range(j1, j2):
-                score, i = max(((_alike(old[i], new[j]), i) for i in range(first, i2)), default=(0, None))
-                if score >= SIMILAR:
-                    pairs[j], first = i, i + 1
+            found = _pair_in_order(old_shots[i1:i2], new_shots[j1:j2])
+            pairs.update({j1 + j: i1 + i for j, i in found.items()})
     free = [i for i in range(len(old)) if i not in pairs.values()]
     for j, words in enumerate(new):
         if j not in pairs and (i := next((i for i in free if old[i] == words), None)) is not None:
@@ -289,7 +350,7 @@ def carry_notes(old: dict, new: dict) -> dict:
     changed: how many scenes and shots, and the ids of the shots edited (``edited``) and gone (``gone``)."""
     before = [(s, shot) for s, scene in enumerate(old["scenes"]) for shot in scene["shots"]]
     after = [(s, shot) for s, scene in enumerate(new["scenes"]) for shot in scene["shots"]]
-    pairs, moved = _pair_shots([shot_text(shot) for _, shot in before], [shot_text(shot) for _, shot in after])
+    pairs, moved = _pair_shots([shot for _, shot in before], [shot for _, shot in after])
 
     def scene_words(scene):
         return f"{scene['heading']}\n{scene['summary']}"

@@ -5,6 +5,7 @@ is a new file, and Runware reports what it cost.
 """
 
 import base64
+import logging
 import mimetypes
 import os
 import time
@@ -167,6 +168,16 @@ def _data_uri(data: bytes, mime: str = "image/jpeg") -> str:
     return f"data:{mime};base64,{base64.b64encode(data).decode()}"
 
 
+def _bill(world: str, kind: str, label: str, provider: str, result: dict, estimate: float) -> None:
+    """Log what a render cost, before anything else can go wrong with it. It is paid for: failing to write that down
+    must not lose it."""
+    billed = result.get("cost")
+    try:
+        log_cost(world, kind, label, provider, estimate if billed is None else billed, estimated=billed is None)
+    except Exception as error:
+        logging.getLogger("uvicorn.error").warning("Cost not logged: %s in %s, %s: %s", label, world, billed, error)
+
+
 def draw(world: str, kind: str, label: str, prompt: str, folder: Path, model: str, references: list[Path],
          aspect_ratio: str, resolution: str) -> Path:
     """Render one image into ``folder`` and log what it cost."""
@@ -178,12 +189,9 @@ def draw(world: str, kind: str, label: str, prompt: str, folder: Path, model: st
     if "settings" in chosen:
         task["settings"] = chosen["settings"][resolution]
     result = _render(task, IMAGE_TIMEOUT, "imageBase64Data", "imageURL")
+    _bill(world, kind, label, model, result, chosen["price"][resolution])
     data = result.get("imageBase64Data")
-    file = save_media(folder, f"{label}.jpg", base64.b64decode(data) if data else _download(result["imageURL"]))
-    billed = result.get("cost")
-    log_cost(world, kind, label, model, chosen["price"][resolution] if billed is None else billed,
-             estimated=billed is None)
-    return file
+    return save_media(folder, f"{label}.jpg", base64.b64decode(data) if data else _download(result["imageURL"]))
 
 
 def film(world: str, label: str, prompt: str, folder: Path, references: list[Path], aspect_ratio: str,
@@ -198,8 +206,5 @@ def film(world: str, label: str, prompt: str, folder: Path, references: list[Pat
     task = _task("videoInference", VIDEO["air"], prompt, VIDEO["sizes"][aspect_ratio], images)
     task |= {"duration": seconds, "outputType": "URL", "outputFormat": "MP4", "deliveryMethod": "async"}
     result = _render(task, VIDEO_TIMEOUT, "videoURL")
-    file = save_media(folder, f"{label}.mp4", _download(result["videoURL"]))
-    billed = result.get("cost")
-    log_cost(world, "video", label, "runware", seconds * VIDEO["usd_per_second"] if billed is None else billed,
-             estimated=billed is None)
-    return file
+    _bill(world, "video", label, "runware", result, seconds * VIDEO["usd_per_second"])
+    return save_media(folder, f"{label}.mp4", _download(result["videoURL"]))
