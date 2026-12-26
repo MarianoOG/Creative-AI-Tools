@@ -152,7 +152,7 @@ def _view(world: str, piece: str, text: str, meta: dict) -> dict:
             _view_shot(shot, scene, saved_shot, meta, folder)
         scene["text"] = unit_text([(scene, scene["shots"])])
         scene["text_hash"] = _hash(["still", scene["text"]])
-        scene["check"] = _view_check(saved, scene["text_hash"])
+        scene["check"] = _view_check(saved, scene["text_hash"], known)
     for section in script["sections"]:
         identify(section, {})
 
@@ -160,7 +160,7 @@ def _view(world: str, piece: str, text: str, meta: dict) -> dict:
     return {
         "piece": piece, "title": script["title"] or piece, "synopsis": script["synopsis"], "type": meta["type"],
         "aspect_ratio": meta["aspect_ratio"], "image_model": meta["final_provider"], "script": strip_notes(text),
-        "scenes": script["scenes"], "clips": _view_clips(script, meta, folder, pictures),
+        "scenes": script["scenes"], "clips": _view_clips(script, meta, folder, pictures, known),
         "problems": _problems(script, known["characters"]), "unknown_tags": unknown_tags,
         "needs_ids": ids.count(None),
         "unlinked": [shown(file) for shot_id, saved in meta["shots"].items()
@@ -185,12 +185,19 @@ def _state(file: Path | None, current: bool) -> str:
     return "none" if not file else "current" if current else "out of date"
 
 
-def _view_check(saved: dict, text_hash: str) -> dict | None:
-    """A check, if it was made of the current text."""
+def _view_check(saved: dict, text_hash: str, known: dict[str, set]) -> dict | None:
+    """A check, if it was made of the current text. ``again`` says why it should be made again, if it should."""
     check = saved.get("check")
     if not check or check["hash"] != text_hash:
         return None
-    return {"text_leaves_out": check["missing"], "warnings": check.get("warnings", []), **(check["assets"] or {})}
+    assets, warnings, again = check["assets"] or {}, check.get("warnings", []), None
+    if missing := assets.get("missing_assets"):
+        names = set().union(*known.values())
+        assets = assets | {"missing_assets": [item for item in missing if item["name"] not in names]}
+        if made := [item["name"] for item in missing if item["name"] in names]:
+            again = f"it was made before the world had {', '.join(made)}"
+    return {"text_leaves_out": check["missing"], "warnings": warnings,
+            "again": "part of it failed" if warnings else again, **assets}
 
 
 def _view_shot(shot: dict, scene: dict, saved: dict, meta: dict, folder: Path) -> None:
@@ -206,7 +213,7 @@ def _view_shot(shot: dict, scene: dict, saved: dict, meta: dict, folder: Path) -
     shot["text_leaves_out"] = check["missing"] if check.get("hash") == shot["text_hash"] else None
 
 
-def _view_clips(script: dict, meta: dict, folder: Path, pictures: dict) -> list[dict]:
+def _view_clips(script: dict, meta: dict, folder: Path, pictures: dict, known: dict) -> list[dict]:
     if meta["type"] != "video":
         return []
     clips = []
@@ -234,7 +241,7 @@ def _view_clips(script: dict, meta: dict, folder: Path, pictures: dict) -> list[
             "hash": _hash([silent, seconds, [(ref["label"], ref["path"]) for ref in references]]),
             "media": shown(file),
         }
-        clip["check"] = _view_check(saved, clip["text_hash"])
+        clip["check"] = _view_check(saved, clip["text_hash"], known)
         clip["video"] = _state(file, saved.get("video_hash") == clip["hash"])
         clip["next_steps"] = _next_steps(clip)
         clips.append(clip)
@@ -250,7 +257,9 @@ def _next_steps(clip: dict) -> list[str]:
         steps.append(f"Generate an image for {', '.join(clip['without_image'])} (tagged, but with no image to send).")
     if not clip["check"]:
         steps.append("Check this clip: it tags its shots and lists what is missing before you pay for the render.")
-    elif missing := clip["check"].get("missing_assets"):
+    elif clip["check"]["again"]:
+        steps.append(f"Check this clip again: {clip['check']['again']}.")
+    if clip["check"] and (missing := clip["check"].get("missing_assets")):
         steps.append(f"Create the missing assets ({', '.join(item['name'] for item in missing)}), or write them out of "
                      "the clip.")
     if len(clip["references"]) > VIDEO["max_references"]:
@@ -479,7 +488,7 @@ def check(world: str, piece: str, unit_id: str) -> list[str]:
     jev, gemini = (None if job.exception() else job.result() for job in jobs.values())
     with changing(world, piece) as (script, meta):
         if jev:
-            _add_tags(script, jev)
+            _add_tags(script, jev, meta)
             for shot in shots_of(view):
                 if shot["id"] in jev["left_out"]:
                     meta["shots"].setdefault(shot["id"], {})["check"] = {
@@ -490,12 +499,18 @@ def check(world: str, piece: str, unit_id: str) -> list[str]:
     return warnings
 
 
-def _add_tags(script: dict, jev: dict) -> None:
-    """Only adds: a scene keeps the location it has, a shot every tag it has."""
+def _add_tags(script: dict, jev: dict, meta: dict) -> None:
+    """Only adds: a scene keeps the location it has, a shot every tag it has. Tags set by hand while the models were
+    answering stay as they are."""
+    def by_hand(item: dict, entries: str) -> bool:
+        return meta[entries].get(item["note"].get("id"), {}).get("tags_manual", False)
+
     for scene in script["scenes"]:
-        if found := jev["locations"].get(scene["note"].get("id")):
+        if (found := jev["locations"].get(scene["note"].get("id"))) and not by_hand(scene, "scenes"):
             scene["note"]["locations"] = scene["note"].get("locations") or found
         for shot in scene["shots"]:
+            if by_hand(shot, "shots"):
+                continue
             for list_, names in jev["cast"].get(shot["note"].get("id"), {}).items():
                 tags = shot["note"].get(list_, [])
                 have = {name.split(":")[0] for name in tags}

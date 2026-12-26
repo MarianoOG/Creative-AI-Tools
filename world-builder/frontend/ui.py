@@ -236,6 +236,8 @@ def show_check(result: dict | None, questions: list[str], unit: str) -> None:
     if result is None:
         st.caption(f":material/fact_check: Not checked, or the {unit} changed since its last check.")
         return
+    if result.get("again"):
+        st.markdown(f":orange[:material/replay: **Check it again:** {md(result['again'])}.]")
     if result["text_leaves_out"] is not None:
         st.markdown("  \n".join(f":red[:material/close:] {question}" if question in result["text_leaves_out"]
                                 else f":green[:material/check:] :gray[{question}]" for question in questions))

@@ -27,6 +27,9 @@ def __getattr__(action: str):
             response = requests.post(f"{BACKEND_URL}/api/{action}", json=arguments, headers=HEADERS, timeout=300)
         except requests.ConnectionError as error:
             raise ApiError(f"The backend is not reachable at {BACKEND_URL}.") from error
+        except requests.RequestException as error:  # it arrived, and the answer did not
+            raise ApiError("The backend did not answer in time. It may still be working: reload the page before "
+                           "trying again.") from error
         if not response.ok:
             is_json = response.headers.get("content-type") == "application/json"
             raise ApiError(response.json()["detail"] if is_json else response.text or response.reason)

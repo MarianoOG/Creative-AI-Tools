@@ -57,7 +57,10 @@ BUILD_ELSEWHERE = {"voice_over": "Voice-over", "on_screen_text": "On-screen text
 def _ask(who: str, url: str, body: dict) -> dict:
     # Where a proxy adds the key on its own (a cloud session), any placeholder will do.
     key = os.environ.get(f"{who.upper()}_API_KEY") or "proxy-injected"
-    response = httpx.post(url, json=body, headers={"Authorization": f"Bearer {key}"}, timeout=60)
+    try:
+        response = httpx.post(url, json=body, headers={"Authorization": f"Bearer {key}"}, timeout=60)
+    except httpx.HTTPError as error:
+        raise RuntimeError(f"{who} did not answer ({error}). Try again.") from error
     if response.status_code != 200:
         raise RuntimeError(f"{who} answered {response.status_code}: {response.text[:200]} (is {who.upper()}_API_KEY "
                            "right? see backend/.env)")
