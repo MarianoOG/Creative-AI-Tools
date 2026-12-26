@@ -112,26 +112,38 @@ if "name" in st.query_params:  # a link from the World page
 world = ui.pick_world()
 data = api.view_world(world=world)
 assets = {(asset["type"], asset["name"]): asset for asset in data["assets"]}
-choices = [(*found, variation["name"], False) for found, asset in assets.items() for variation in asset["variations"]]
-current = st.session_state.current_asset
-if current and current[3] and (not current[1] or (*current[:3], False) in choices):
-    choices.insert(0, current)  # what is being created, next to what is saved
-elif current not in choices:
-    choices = choices or [("character", "", "", True)]
-    # After a deletion, another variation of the same asset.
-    current = next((choice for choice in choices if current and choice[:2] == current[:2]), choices[0])
 
 
-def choice_label(choice: tuple) -> str:
-    found, called, variation, is_new = choice
-    if is_new:
-        return f"New {found}" if not called else f"New variation of {called}"
-    return called + f" · {variation}" * (len(assets[found, called]["variations"]) > 1) + f" ({found})"
+def found(kind: str, name: str = "") -> tuple:
+    """That asset, or the first of its type, at its preferred variation. A new one if the world has none."""
+    names = [called for of_kind, called in assets if of_kind == kind]
+    if not names:
+        return kind, "", "", True
+    name = name if name in names else names[0]
+    return kind, name, assets[kind, name]["preferred"], False
+
+
+def pick_asset() -> None:
+    """Its type, then its name, then the variation when there are several."""
+    ui.pick("Type", list(ui.TAGS.values()), kind, lambda picked: open_asset(*found(picked)), format_func=str.capitalize)
+    blank = [""] if new else []  # what is being created, next to what is saved
+    names = [called for of_kind, called in assets if of_kind == kind]
+    ui.pick(kind.capitalize(), names if name else blank + names, name, lambda picked: open_asset(*found(kind, picked)),
+            format_func=lambda called: called or f"New {kind}")
+    if name and (new or len(assets[kind, name]["variations"]) > 1):
+        ui.pick("Variation", blank + [item["name"] for item in assets[kind, name]["variations"]], "" if new else label,
+                lambda picked: open_asset(kind, name, picked, False),
+                format_func=lambda called: called + " (preferred)" * (called == assets[kind, name]["preferred"])
+                or "New variation")
 
 
 #: ``new``: not saved yet; ``name`` and ``label`` are then of the variation it starts from, or empty.
-kind, name, label, new = st.session_state.current_asset = st.sidebar.selectbox(
-    "Asset", choices, index=choices.index(current), format_func=choice_label)
+kind, name, label, new = st.session_state.current_asset or found(next(iter(assets), ("character", ""))[0])
+saved_labels = [item["name"] for item in assets[kind, name]["variations"]] if (kind, name) in assets else []
+if label not in saved_labels and (name or not new):
+    kind, name, label, new = found(kind, name)  # it was deleted, or is of another world
+open_asset(kind, name, label, new)
+pick_asset()
 asset = assets.get((kind, name))
 saved = next((item for item in asset["variations"] if item["name"] == label), None) if asset else None
 based_on = label if new else saved["based_on"]
@@ -139,7 +151,7 @@ base = next((item for item in asset["variations"] if item["name"] == based_on), 
 key, target = f"{world}_{kind}_{name}_{label}_{new}", {"world": world, "kind": kind, "name": name}
 options = api.options()
 
-st.title(choice_label((kind, name, label, True)) if new else f"{name} · {label}")
+st.title(f"{name} · {label}" if not new else f"New variation of {name}" if name else f"New {kind}")
 st.caption(f"{kind.capitalize()} in **{world}** · {SHAPES[kind]}, high quality")
 ui.show_notice()
 ui.render_panel(data)

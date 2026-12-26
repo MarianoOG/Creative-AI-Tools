@@ -35,10 +35,8 @@ def generate(world: str, *targets: dict, piece: str | None = None, model: str | 
 
 def save(view: dict, items: str, item_id: str, field: str, key: str) -> None:
     """Save one field of a clip, scene or shot (``items``) as picked in the widget ``key``."""
-    value = st.session_state[key]
-    if field == "locations":  # a scene has one, or none
-        value = [value] if value else []
-    act("", "edit_piece", world=view["world"], piece=view["piece"], **{items: [{"id": item_id, field: value}]})
+    act("", "edit_piece", world=view["world"], piece=view["piece"],
+        **{items: [{"id": item_id, field: st.session_state[key]}]})
 
 
 def save_setting(view: dict, field: str, key: str) -> None:
@@ -127,27 +125,34 @@ def delete_variation(world: str, asset: dict, variation: dict) -> None:
 # --- the sidebar ----------------------------------------------------------------------------------
 
 def open_world(world: str | None) -> None:
-    st.session_state.current_world, st.session_state.current_piece = world, None
+    st.session_state.current_world = world
+    st.session_state.current_piece = st.session_state.current_asset = None
+
+
+def pick(label: str, choices: list, current, on_pick, **options) -> None:
+    """A selector in the sidebar that always shows ``current``. ``on_pick`` takes what was picked, and changes it.
+    A long list is split in steps, the type first and then the name, each with its own selector."""
+    key = f"pick_{label}"
+    st.session_state[key] = current
+    st.sidebar.selectbox(label, choices, key=key, on_change=lambda: on_pick(st.session_state[key]), **options)
 
 
 def pick_world() -> str:
     """The world every page shows, with New world and World settings above it."""
     worlds = {world["name"]: world for world in api.list_worlds()}
-    names = list(worlds)
-    current = st.session_state.current_world if st.session_state.current_world in worlds else names[0]
+    if st.session_state.current_world not in worlds:
+        open_world(next(iter(worlds)))
+    current = st.session_state.current_world
     with st.sidebar:
         with st.container(key="world_actions"):
             new, settings = st.columns([4, 1], gap="small")
             with new:
                 _new_world()
             open_settings = settings.button("", icon=":material/settings:", help="World settings", width="stretch")
-        chosen = st.selectbox("World", names, index=names.index(current))
-    if chosen != st.session_state.current_world:
-        open_world(chosen)
-        st.rerun()
+    pick("World", list(worlds), current, open_world)
     if open_settings:
-        _world_settings(worlds[chosen])
-    return chosen
+        _world_settings(worlds[current])
+    return current
 
 
 def _new_world() -> None:
@@ -193,6 +198,10 @@ def _world_settings(world: dict) -> None:
         st.rerun()
 
 
+def open_piece(piece: str) -> None:
+    st.session_state.current_piece = piece
+
+
 def pick_piece() -> dict:
     """The piece the story pages show, picked in the sidebar. Stops the page when there is none."""
     world = pick_world()
@@ -202,12 +211,18 @@ def pick_piece() -> dict:
         st.info(f"No pieces in **{world}** yet. Create one from the Pieces view of the World page.")
         st.page_link("screens/world.py", label="Go to the World page")
         st.stop()
-    names = list(pieces)
-    current = st.session_state.current_piece if st.session_state.current_piece in pieces else names[0]
-    st.session_state.current_piece = st.sidebar.selectbox(
-        "Piece", names, index=names.index(current),
-        format_func=lambda name: f"{pieces[name]['title']} · {pieces[name]['type']}")
-    return api.view_piece(world=world, piece=st.session_state.current_piece)
+    if st.session_state.current_piece not in pieces:
+        open_piece(next(iter(pieces)))
+    current = st.session_state.current_piece
+    of_type = {}
+    for name, piece in pieces.items():
+        of_type.setdefault(piece["type"], []).append(name)
+    kind = pieces[current]["type"]
+    if len(of_type) > 1:
+        pick("Pieces", sorted(of_type, reverse=True), kind, lambda picked: open_piece(of_type[picked][0]),
+             format_func={"video": "Videos", "still": "Stills"}.get)
+    pick("Piece", of_type[kind], current, open_piece, format_func=lambda name: pieces[name]["title"])
+    return api.view_piece(world=world, piece=current)
 
 
 # --- parts of the story pages ------------------------------------------------------------------------
@@ -222,27 +237,53 @@ def needs_ids(view: dict) -> None:
                       kwargs={"world": view["world"], "piece": view["piece"]})
 
 
-def tag_names(world: str) -> dict[str, list[str]]:
-    """Every name a tag can have: each asset (its preferred image), then its other variations."""
-    assets = api.view_world(world=world)["assets"]
-    return {tags: [name for asset in assets if asset["type"] == kind for name in [
-        asset["name"], *(f"{asset['name']}:{variation['name']}" for variation in asset["variations"]
-                         if variation["name"] != asset["preferred"])]] for tags, kind in TAGS.items()}
+def tag_names(world: str) -> dict[str, dict[str, dict[str, str]]]:
+    """For each list of tags, its assets: name -> the tags it can have (its preferred image first) -> how each reads."""
+    names = {tags: {} for tags in TAGS}
+    lists = {kind: tags for tags, kind in TAGS.items()}
+    for asset in api.view_world(world=world)["assets"]:
+        name, preferred = asset["name"], asset["preferred"]
+        names[lists[asset["type"]]][name] = {name: f"{preferred} (preferred)"} | {
+            f"{name}:{item['name']}": item["name"] for item in asset["variations"] if item["name"] != preferred}
+    return names
 
 
-def tag_picker(view: dict, items: str, item: dict, field: str, names: list[str]) -> None:
-    """Pick the characters or objects of a shot, or the location of a scene."""
+def tag_picker(view: dict, items: str, item: dict, field: str, assets: dict[str, dict[str, str]]) -> None:
+    """Pick the characters or objects of a shot, or the location of a scene: by name, then the variation of each that
+    has several."""
     current = item[field]
-    choices = names + [name for name in current if name not in names]  # a save never drops a tag silently
+    tagged = {}  # name -> its tags. A tag that is not in the world stays: a save never drops one silently
+    for tag in current:
+        tagged.setdefault(tag.split(":")[0], []).append(tag)
+    choices = [*assets, *(name for name in tagged if name not in assets)]
     # The tags are in the key, so the picker shows them anew when a check adds some.
     key = f"{item['id']}_{field}_{'|'.join(current)}"
-    shared = {"key": key, "on_change": save, "args": (view, items, item["id"], field, key),
-              "format_func": lambda name: name.replace(":", " · ") if ":" in name else f"{name} (preferred)"}
+
+    def keep(tags: list[str]) -> None:
+        act("", "edit_piece", world=view["world"], piece=view["piece"],
+            **{items: [{"id": item["id"], field: list(dict.fromkeys(tags))}]})
+
+    def pick_names() -> None:
+        picked = st.session_state[key]
+        names = picked if isinstance(picked, list) else [picked] if picked else []
+        keep([tag for name in names for tag in tagged.get(name, [name])])
+
+    def pick_variation(tag: str) -> None:
+        keep([st.session_state[f"{key}_{tag}"] if one == tag else one for one in current])
+
     if field == "locations":
-        st.selectbox("Location", choices, index=choices.index(current[0]) if current else None,
-                     placeholder="Pick the location", **shared)
+        st.selectbox("Location", choices, index=choices.index(next(iter(tagged))) if tagged else None,
+                     placeholder="Pick the location", key=key, on_change=pick_names)
     else:
-        st.multiselect(field.capitalize(), choices, default=current, **shared)
+        st.multiselect(field.capitalize(), choices, default=list(tagged), key=key, on_change=pick_names)
+    for tag in current:
+        name = tag.split(":")[0]
+        variations = {**assets.get(name, {})}
+        variations.setdefault(tag, tag.partition(":")[2] or tag)
+        if len(variations) > 1:
+            st.selectbox("Variation" if field == "locations" else f"Variation of {name}", list(variations),
+                         index=list(variations).index(tag), format_func=variations.get, key=f"{key}_{tag}",
+                         on_change=pick_variation, args=(tag,))
 
 
 def show_check(result: dict | None, questions: list[str], unit: str) -> None:

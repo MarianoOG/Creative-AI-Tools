@@ -5,7 +5,8 @@ let error = "";     // why the last thing done here failed
 let busy = false;
 let latest = 0;     // an answer to anything but the last question is dropped
 
-const asset = h("select", { onchange: () => pick(...JSON.parse(asset.value)) });
+const type = h("select", { onchange: () => pick(type.value, view.assets.find((item) => item.type === type.value).name) });
+const asset = h("select", { onchange: () => pick(view.asset.type, asset.value) });
 const variation = h("select", { onchange: () => pick(view.asset.type, view.asset.name, variation.value) });
 const variationLabel = h("label", {}, "Variation", variation);
 const image = h("img", { alt: "" });
@@ -15,7 +16,7 @@ const description = h("p", { className: "clamp" });
 const problem = h("p", { className: "bad", role: "alert" });
 const detail = h("p", { className: "muted" });
 const button = h("button", { onclick: generate });
-main.append(h("div", { className: "selectors" }, h("label", {}, "Asset", asset), variationLabel), picture, description,
+main.append(h("div", { className: "selectors" }, h("label", {}, "Type", type), h("label", {}, "Name", asset), variationLabel), picture, description,
   problem, h("div", { className: "row" }, detail, button));
 paint();
 
@@ -92,12 +93,12 @@ async function loadPicture(path) {
 function paint({ keep = false } = {}) {
   const item = view?.asset, rendering = view?.rendering;
   if (item && !keep) {
-    fill(asset, view.assets.map(({ type, name }) => [JSON.stringify([type, name]), words(name), `${type[0].toUpperCase()}${type.slice(1)}s`]),
-      JSON.stringify([item.type, item.name]));
+    fill(type, [...new Set(view.assets.map((each) => each.type))].map((each) => [each, each[0].toUpperCase() + each.slice(1)]), item.type);
+    fill(asset, view.assets.filter((each) => each.type === item.type).map(({ name }) => [name, words(name)]), item.name);
     fill(variation, item.variations.map((name) => [name, words(name) + (name === item.preferred ? " (preferred)" : "")]), item.variation);
   }
   variationLabel.hidden = !(item?.variations.length > 1);
-  asset.disabled = variation.disabled = !item;
+  type.disabled = asset.disabled = variation.disabled = !item;
   picture.style.setProperty("--ratio", item?.type === "object" && item.media ? "16 / 9" : "3 / 1");
   picture.classList.toggle("old", busy || Boolean(rendering));
   image.hidden = !shown.src;

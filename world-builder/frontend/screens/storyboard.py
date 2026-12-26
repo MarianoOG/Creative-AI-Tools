@@ -39,7 +39,9 @@ def shot_card(shot: dict) -> None:
         st.info(f"Shot {shot['number']}: no frame yet.")
     action = shot["action"]
     st.caption(f"**{shot['number']}** · {ui.md(action[:140])}{'…' * (len(action) > 140)}")
-    with st.expander("Tags", expanded=not (shot["characters"] or shot["objects"])):
+    # Decided once, so it does not fold after the first pick.
+    unfolded = st.session_state.setdefault(f"tags_{shot['id']}", not (shot["characters"] or shot["objects"]))
+    with st.expander("Tags", expanded=unfolded):
         for field in ("characters", "objects"):
             ui.tag_picker(view, "shots", shot, field, names[field])
     if still and shot["text_leaves_out"] is not None:

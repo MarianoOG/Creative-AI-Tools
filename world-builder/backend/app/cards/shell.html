@@ -24,7 +24,7 @@
   label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; min-width: 0; }
   select, button { font: inherit; font-size: 14px; min-height: 44px; border-radius: 8px; }
   select { width: 100%; color: var(--blue); background: var(--surface); border: 1px solid var(--line); padding: 0 12px; }
-  option, optgroup { color: var(--text); background: var(--raised); }
+  option { color: var(--text); background: var(--raised); }
   button { color: var(--ground); background: var(--amber); border: 0; padding: 0 20px; font-weight: 600; cursor: pointer;
     transition: transform 240ms cubic-bezier(0.34, 1.3, 0.64, 1); }
   button:active:not(:disabled) { transform: scale(0.97); }
@@ -70,17 +70,12 @@ function looking(text) {
   app.updateModelContext({ content: [{ type: "text", text }] }).catch(() => {});
 }
 
-/** Give ``select`` these [value, label, group] options, only if they changed. */
+/** Give ``select`` these [value, label] options, only if they changed. */
 function fill(select, options, chosen) {
   const key = JSON.stringify(options);
   if (select.dataset.options !== key) {
     select.dataset.options = key;
-    const groups = new Map();
-    for (const [value, label, group] of options) {
-      if (!groups.has(group)) groups.set(group, group ? h("optgroup", { label: group }) : select);
-      groups.get(group).append(h("option", { value, textContent: label }));
-    }
-    select.replaceChildren(...[...groups.values()].flatMap((group) => group === select ? [...select.children] : [group]));
+    select.replaceChildren(...options.map(([value, label]) => h("option", { value, textContent: label })));
   }
   select.value = chosen;
 }
