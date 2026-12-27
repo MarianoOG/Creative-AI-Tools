@@ -103,10 +103,10 @@ def variations() -> None:
                   on_click=open_asset, args=(kind, name, item["name"], False))
 
 
-if "name" in st.query_params:  # a link from the World page
+if "name" in st.query_params:  # a link from the World page. Without a variation, it opens the preferred one
     link = st.query_params.to_dict()
     ui.open_world(link["world"])
-    open_asset(link["type"], link["name"], link["variation"], False)
+    open_asset(link["type"], link["name"], link.get("variation", ""), False)
     st.query_params.clear()
 
 world = ui.pick_world()
