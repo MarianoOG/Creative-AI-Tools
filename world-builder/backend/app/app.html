@@ -50,6 +50,8 @@
   button.main { background: var(--text); color: var(--color-text-inverse, light-dark(#fff, #141413)); border-color: transparent; }
   button.main:hover:not(:disabled) { background: var(--text); opacity: .88; }
   .play { background: #141413cc; color: #fff; border: 0; }
+  .kinds { margin: 24px 0 12px; }
+  .kinds button[aria-pressed="true"] { border-color: var(--info); color: var(--info); font-weight: 600; }
   .list { display: grid; gap: 8px; }
   .list button { text-align: left; padding: 10px 14px; }
   ul { margin: 4px 0; padding-left: 18px; }
@@ -71,6 +73,7 @@ const app = new App({ name: "World Builder", version: "1.0.0" }, { availableDisp
 
 let view = null;       // the last structuredContent
 let notice = null;     // {text, bad} of the last action
+let kind = "";         // the type of asset the world page shows
 let busy = new Set();  // actions waiting for the server
 let timer = 0;
 const POLL_MS = 5000;
@@ -212,11 +215,11 @@ async function shrink(file) {
   }
 }
 
-/** An asset's references, each with a button that removes it, and the button that adds one. */
+/** A variation's references, each with a button that removes it, and the button that adds one. */
 function references(asset) {
-  const id = `references ${asset.type} ${asset.name}`;
-  const locked = busy.has(id) || Boolean(isRendering("asset", asset.name));
-  const edit = (change) => call("edit_references", { world: view.world, asset_type: asset.type, name: asset.name, ...change });
+  const id = `references ${asset.detail} ${asset.name}`;
+  const locked = busy.has(id);
+  const edit = (change) => call("edit_references", { world: view.world, asset_type: asset.type, name: asset.name, variation: asset.variation, ...change });
   const pick = () => {
     const input = document.getElementById("file");
     input.value = "";
@@ -225,7 +228,7 @@ function references(asset) {
   };
   return {
     list: h("div", { className: "references" }, asset.references.map((reference, index) => {
-      const label = `Remove reference ${index + 1} of ${words(asset.name)}`;
+      const label = `Remove reference ${index + 1} of ${asset.title}`;
       const image = h("img", { alt: "" });
       thumbnail(reference.media).then((src) => { image.src = src; }, () => {});
       return h("button", { title: label, ariaLabel: label, disabled: locked, onclick: () => run(id, () => edit({ remove: reference.name })) },
@@ -242,17 +245,19 @@ const RATIOS = { landscape: "16 / 9", square: "1", portrait: "9 / 16", panorama:
 const muted = (text) => h("p", { className: "small muted", textContent: text });
 const warning = (text) => h("p", { className: "small warn", textContent: text });
 const steps = (list) => list.length > 0 && h("ul", { className: "small" }, list.map((step) => h("li", { textContent: step })));
-const isRendering = (kind, unit) => view.rendering.find((render) => render.kind === kind && render.unit === unit);
+/** ``detail``: which variation, for an asset. */
+const isRendering = (kind, unit, detail = "") => view.rendering.find((render) => render.kind === kind && render.unit === unit && render.detail === detail);
 
 /** The button that renders ``target``, with its price. */
 function renderButton(target, made, price, options) {
-  if (isRendering(target.kind, target.id)) return h("button", { textContent: "Rendering…", disabled: true });
+  const detail = target.kind === "asset" ? `${target.asset_type} ${target.variation}` : "";
+  if (isRendering(target.kind, target.id, detail)) return h("button", { textContent: "Rendering…", disabled: true });
   return action(`${made ? "Regenerate" : "Generate"} · ${money(price)}`, `render ${JSON.stringify(target)}`, () => call("generate", {
     world: view.world, targets: [target], budget_usd: Math.ceil(price * 1000) / 1000, ...(view.piece ? { piece: view.piece } : {}),
   }), options);
 }
-function failure(kind, unit) {
-  const last = view.last_renders.find((render) => render.kind === kind && render.unit === unit);
+function failure(kind, unit, detail = "") {
+  const last = view.last_renders.find((render) => render.kind === kind && render.unit === unit && render.detail === detail);
   return last?.error && h("p", { className: "small bad", textContent: `Last render failed: ${last.error}` });
 }
 
@@ -276,17 +281,33 @@ const worldsPage = () => [
     (world) => open("view_world", { world: world.name })),
 ];
 
+/** Every variation of every asset, each on its own card. */
+const variations = () => view.assets.flatMap(({ type, name, preferred, variations }) => variations.map((variation) => ({
+  ...variation, type, name, variation: variation.name, detail: `${type} ${variation.name}`,
+  title: words(name) + (variations.length > 1 ? ` · ${words(variation.name)}` : ""),
+  preferred: variations.length > 1 && variation.name === preferred })));
+
 function assetCard(asset) {
-  const count = asset.variations.length, reference = references(asset);
+  const reference = references(asset);
   return h("div", { className: "card" },
-    picture(asset.media, words(asset.name)),
-    h("strong", { textContent: words(asset.name) }),
-    muted(asset.type + (count > 1 ? ` · ${plural(count, "variation")}` : "")),
+    picture(asset.media, asset.title),
+    h("strong", { textContent: asset.title }),
+    muted(asset.type + (asset.preferred ? " · preferred" : "")),
     h("p", { className: "small clamp", textContent: asset.description }),
-    failure("asset", asset.name),
+    failure("asset", asset.name, asset.detail),
     reference.list,
     h("div", { className: "row" },
-      renderButton({ kind: "asset", id: asset.name, asset_type: asset.type }, count, view.asset_price, { main: !count }), reference.add));
+      renderButton({ kind: "asset", id: asset.name, asset_type: asset.type, variation: asset.variation }, asset.media,
+        view.asset_price, { main: !asset.media }), reference.add));
+}
+
+/** One button per type of asset the world has; the grid below shows the picked one. */
+function kindPicker() {
+  const count = (type) => view.assets.filter((asset) => asset.type === type).length;
+  const kinds = ["character", "location", "object"].filter(count);
+  if (!kinds.includes(kind)) kind = kinds[0];
+  return h("div", { className: "row kinds" }, kinds.map((type) => h("button", { ariaPressed: String(type === kind),
+    textContent: `${type[0].toUpperCase()}${type.slice(1)}s (${count(type)})`, onclick: () => { kind = type; draw(); } })));
 }
 
 const worldPage = () => [
@@ -297,8 +318,8 @@ const worldPage = () => [
   view.pieces.length > 0 && h("h2", { textContent: "Pieces" }),
   list(view.pieces, (piece) => `${piece.title} · ${piece.type === "video" ? plural(piece.clip_count, "clip") : plural(piece.shot_count, "picture")}`,
     (piece) => open("view_piece", { world: view.world, piece: piece.name })),
-  view.assets.length > 0 && h("h2", { textContent: "Characters, locations and objects" }),
-  h("div", { className: "grid" }, view.assets.map(assetCard)),
+  view.assets.length > 0 && kindPicker(),
+  h("div", { className: "grid" }, variations().filter((asset) => asset.type === kind).map(assetCard)),
 ];
 
 const leftOut = (questions) => questions?.length > 0 && warning("The text leaves out: " + questions.join(", "));

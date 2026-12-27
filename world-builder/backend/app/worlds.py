@@ -6,8 +6,9 @@
     <world>/cost_log.jsonl    what every render cost
     <world>/pieces/           see pieces.py
 
-An asset has a name, a description and named variations, one of them ``preferred``. Scripts name an asset
-(``mara``, its preferred image) or one of its variations (``mara:older``).
+An asset is a name and its variations, at least one, one of them ``preferred``. Every variation is made the same way,
+the first one too: a whole description, uploaded references, and an image. ``based_on`` names the variation whose image
+it is drawn from, if any. Scripts name an asset (``mara``, its preferred image) or a variation (``mara:older``).
 """
 
 import json
@@ -21,6 +22,8 @@ from app.fountain import old_slug, slug
 #: Kind of asset -> its list in ``world.json`` and its folder.
 KINDS = {"character": "characters", "location": "locations", "object": "objects"}
 Kind = Literal["character", "location", "object"]
+#: The variation an asset starts with, unless it is given another name.
+FIRST = "original"
 
 
 # --- worlds ------------------------------------------------------------------------
@@ -42,12 +45,26 @@ def read_world(world: str) -> dict:
     file = world_folder(world) / "world.json"
     data = {"style": "", "context": ""} | {list_: [] for list_ in KINDS.values()} | json.loads(file.read_text())
     for asset in (asset for list_ in KINDS.values() for asset in data[list_]):
-        asset |= {"description": "", "preferred": None, "variations": [], "references": []} | asset
+        if "description" in asset:
+            _convert(asset)
         for variation in asset["variations"]:
-            variation |= {"description": "", "provider": "", "references": []} | variation
-        if not named(asset["variations"], asset["preferred"]):
-            asset["preferred"] = asset["variations"][0]["name"] if asset["variations"] else None
+            variation |= {"provider": "", "image": None, "based_on": None, "references": []} | variation
+        if not named(asset["variations"], asset.get("preferred")):
+            asset["preferred"] = asset["variations"][0]["name"]
     return data
+
+
+def _convert(asset: dict) -> None:
+    """An asset saved when it had the description, and a variation only what was different from the preferred one."""
+    description, waiting = asset.pop("description"), asset.pop("references", [])
+    if not asset.setdefault("variations", []):
+        asset["variations"] = [{"name": FIRST, "description": description, "references": waiting}]
+        return
+    main = named(asset["variations"], asset.get("preferred")) or asset["variations"][0]
+    for variation in asset["variations"]:
+        change = variation.get("description") or (f"Version: {variation['name']}" if variation is not main else "")
+        variation["description"] = "\n\n".join(filter(None, [description, change]))
+        variation["based_on"] = None if variation is main else main["name"]
 
 
 @contextmanager
@@ -128,9 +145,13 @@ def find_variation(asset: dict, name: str) -> dict:
     raise ValueError(f"{asset['name']!r} has no variation called {name!r}")
 
 
-def image_file(world: str, kind: str, variation: dict | None) -> Path | None:
-    """The image of a variation, if it is on disk."""
-    file = variation and world_folder(world) / KINDS[kind] / variation["image"]
+def preferred(asset: dict) -> dict:
+    return named(asset["variations"], asset["preferred"])
+
+
+def image_file(world: str, kind: str, variation: dict) -> Path | None:
+    """The image of a variation, if it has one and it is on disk."""
+    file = variation["image"] and world_folder(world) / KINDS[kind] / variation["image"]
     return file if file and file.is_file() else None
 
 
@@ -148,29 +169,41 @@ def images(world: str) -> dict[str, dict[str, Path]]:
     return found
 
 
-def create_asset(world: str, kind: Kind, name: str, description: str) -> str:
-    """A new asset, with no image yet."""
-    if not slug(name) or not description.strip():
-        raise ValueError("An asset needs a name (with letters or digits) and a description.")
+def create_asset(world: str, kind: Kind, name: str, description: str, variation: str = FIRST,
+                 based_on: str | None = None) -> dict:
+    """A new asset or, with ``based_on`` (one of its variations), a new variation of the one called ``name``. It has no
+    image yet. Returns its ``name`` and ``variation`` as saved."""
+    if not slug(name) or not slug(variation) or not description.strip():
+        raise ValueError("An asset needs a name and a variation name (with letters or digits), and a description.")
     with changing(world) as data:
-        if existing := called(data[KINDS[kind]], name):
-            raise ValueError(f"The {kind} {existing['name']!r} already exists.")
-        name = slug(name)
-        data[KINDS[kind]].append({"name": name, "description": description.strip()})
-    return name
+        new = {"name": slug(variation), "description": description.strip()}
+        if based_on:
+            asset = find_asset(data, kind, name)
+            if called(asset["variations"], variation):
+                raise ValueError(f"{asset['name']!r} already has a variation called {new['name']!r}.")
+            asset["variations"].append(new | {"based_on": find_variation(asset, based_on)["name"]})
+        elif existing := called(data[KINDS[kind]], name):
+            raise ValueError(f"The {kind} {existing['name']!r} already exists. To make another version of it, open it "
+                             "and start a new variation.")
+        else:
+            asset = {"name": slug(name), "variations": [new]}
+            data[KINDS[kind]].append(asset)
+        return {"name": asset["name"], "variation": new["name"]}
 
 
-def edit_asset(world: str, kind: Kind, name: str, description: str | None = None, preferred: str | None = None,
-               new_name: str | None = None) -> str:
-    """Change what is given. Returns its (new) name. Scripts still say the old one: see ``actions.edit_asset``."""
+def edit_asset(world: str, kind: Kind, name: str, variation: str | None = None, description: str | None = None,
+               preferred: str | None = None, new_name: str | None = None) -> str:
+    """Change what is given: the ``description`` of a ``variation`` (without one, of the preferred), which one is
+    ``preferred``, or the asset's name. Returns its (new) name. Scripts still say the old one: see
+    ``actions.edit_asset``."""
     with changing(world) as data:
         asset = find_asset(data, kind, name)
-        if preferred:
-            asset["preferred"] = find_variation(asset, preferred)["name"]
         if description is not None:
             if not description.strip():
                 raise ValueError("The description must not be empty.")
-            asset["description"] = description.strip()
+            find_variation(asset, variation or asset["preferred"])["description"] = description.strip()
+        if preferred:
+            asset["preferred"] = find_variation(asset, preferred)["name"]
         if new_name and slug(new_name) != asset["name"]:
             if not slug(new_name) or named(data[KINDS[kind]], slug(new_name)):
                 raise ValueError(f"{new_name!r} is not a name that is free.")
@@ -185,30 +218,23 @@ def delete_asset(world: str, kind: Kind, name: str, variation: str | None = None
         if not variation:
             data[KINDS[kind]].remove(asset)
             return
-        asset["variations"].remove(find_variation(asset, variation))
+        gone = find_variation(asset, variation)
+        asset["variations"].remove(gone)
+        for other in asset["variations"]:
+            if other["based_on"] == gone["name"]:
+                other["based_on"] = None
 
 
-def save_variation(world: str, kind: str, name: str, variation: dict) -> None:
-    """Add a rendered variation, or replace the one with its name. The first one is preferred, and takes over the
-    references that waited for it."""
+def save_image(world: str, kind: str, name: str, variation: str, provider: str, image: str) -> None:
+    """Give a variation the image that was rendered for it. What was edited meanwhile stays."""
     with changing(world) as data:
-        asset = find_asset(data, kind, name)
-        if existing := named(asset["variations"], variation["name"]):
-            existing.update(variation)
-        else:
-            asset["variations"].append(variation)
-        asset["references"] = []
+        find_variation(find_asset(data, kind, name), variation).update(provider=provider, image=image)
 
 
-# --- references: uploaded images that inspire an asset -----------------------------------
+# --- references: uploaded images that inspire a variation ---------------------------------
 
-def references_of(asset: dict) -> dict:
-    """What holds an asset's references: its preferred variation, or the asset itself until it has one."""
-    return named(asset["variations"], asset["preferred"]) or asset
-
-
-def reference_files(world: str, holder: dict) -> list[Path]:
-    files = [world_folder(world) / "references" / name for name in holder["references"]]
+def reference_files(world: str, variation: dict) -> list[Path]:
+    files = [world_folder(world) / "references" / name for name in variation["references"]]
     return [file for file in files if file.is_file()]
 
 
@@ -216,10 +242,11 @@ def save_reference(world: str, name: str, data: bytes, suffix: str = ".jpg") -> 
     return save_media(world_folder(world) / "references", f"{slug(name)}-ref{suffix}", data)
 
 
-def edit_references(world: str, kind: Kind, name: str, add: str | None = None, remove: str | None = None) -> None:
-    """Add a file of ``references/`` to an asset, or take one off it."""
+def edit_references(world: str, kind: Kind, name: str, variation: str, add: str | None = None,
+                    remove: str | None = None) -> None:
+    """Add a file of ``references/`` to a variation, or take one off it."""
     with changing(world) as data:
-        holder = references_of(find_asset(data, kind, name))
+        holder = find_variation(find_asset(data, kind, name), variation)
         if remove and remove not in holder["references"]:
             raise ValueError(f"{name!r} has no reference called {remove!r}")
         holder["references"] = [ref for ref in holder["references"] if ref != remove] + ([add] if add else [])

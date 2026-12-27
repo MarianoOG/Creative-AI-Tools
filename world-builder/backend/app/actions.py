@@ -32,7 +32,7 @@ def options() -> dict:
     return {"styles": STYLES, "image_models": {name: model["label"] for name, model in MODELS.items()},
             "default_model": DEFAULT_MODEL, "aspect_ratios": ASPECT_RATIOS, "video": VIDEO, "max_uploads": MAX_UPLOADS,
             "clip_checks": list(checks.CLIP_CHECKS), "frame_checks": list(checks.FRAME_CHECKS),
-            "character_checks": list(checks.CHARACTER_CHECKS), "variation_checks": list(checks.VARIATION_CHECKS),
+            "character_checks": list(checks.CHARACTER_CHECKS),
             "build_elsewhere": checks.BUILD_ELSEWHERE}
 
 
@@ -54,14 +54,13 @@ def view_world(world: str) -> dict:
             for variation in asset["variations"]:
                 variation["media"] = shown(worlds.image_file(world, kind, variation))
                 variation["used_in"] = used[list_].get(f"{asset['name']}:{variation['name']}", nowhere)
-            main = worlds.named(asset["variations"], asset["preferred"])
+                variation["references"] = [{"name": file.name, "media": shown(file)}
+                                           for file in worlds.reference_files(world, variation)]
             assets.append({
-                "type": kind, "name": asset["name"], "description": asset["description"],
-                "preferred": asset["preferred"], "variations": asset["variations"],
-                "references": [{"name": file.name, "media": shown(file)}
-                               for file in worlds.reference_files(world, worlds.references_of(asset))],
-                "used_in": used[list_].get(asset["name"], nowhere), "media": main and main["media"]})
-    without_image = [asset["name"] for asset in assets if not asset["media"]]
+                "type": kind, "name": asset["name"], "preferred": asset["preferred"], "variations": asset["variations"],
+                "used_in": used[list_].get(asset["name"], nowhere), "media": worlds.preferred(asset)["media"]})
+    without_image = [asset["name"] + f" ({variation['name']})" * (variation["name"] != asset["preferred"])
+                     for asset in assets for variation in asset["variations"] if not variation["media"]]
     steps = {
         "Write the world's style: nothing renders without it.": not data["style"],
         "Create the characters, locations and objects.": not assets,
@@ -97,53 +96,45 @@ def edit_world(world: str, style: str | None = None, context: str | None = None,
     return renamed
 
 
-def edit_asset(world: str, kind: Kind, name: str, description: str | None = None, preferred: str | None = None,
-               new_name: str | None = None) -> str:
-    """Change what is given. A new name is followed in every script. Returns the asset's (new) name."""
+def edit_asset(world: str, kind: Kind, name: str, variation: str | None = None, description: str | None = None,
+               preferred: str | None = None, new_name: str | None = None) -> str:
+    """Change what is given; the description is that of ``variation``, or of the preferred one. A new name is followed in
+    every script. Returns the asset's (new) name."""
     if not new_name or slug(new_name) == slug(name):
-        return worlds.edit_asset(world, kind, name, description, preferred)
+        return worlds.edit_asset(world, kind, name, variation, description, preferred)
     _refuse_while_rendering(world)  # a render saves its image under the name it started with
     with LOCK:
         before, old = pieces.views(world), worlds.find_asset(worlds.read_world(world), kind, name)["name"]
-        renamed = worlds.edit_asset(world, kind, old, description, preferred, new_name)
+        renamed = worlds.edit_asset(world, kind, old, variation, description, preferred, new_name)
         pieces.rename_asset(world, kind, old, renamed, before)
     return renamed
 
 
-def check_character(world: str, name: str, change: str = "") -> list[str]:
-    """What a character's description leaves out before it is drawn, and ``change``, the text of a new variation."""
-    asset = worlds.find_asset(worlds.read_world(world), "character", name)
-    return checks.character_left_out(asset["description"], change)
+def check_character(description: str) -> list[str]:
+    """What a character's description leaves out before it is drawn."""
+    return checks.character_left_out(description)
 
 
-def add_reference(world: str, kind: Kind, name: str, image: str, attach: bool = True) -> str:
-    """Save an uploaded image (base64) and return its file name. ``attach`` adds it to the asset's main image; without
-    it, the file is for a new variation (see ``Target.references``)."""
+def add_reference(world: str, kind: Kind, name: str, image: str, variation: str | None = None) -> str:
+    """Add an uploaded image (base64) to a variation of an asset, or to its preferred one. Returns its file name."""
     asset = worlds.find_asset(worlds.read_world(world), kind, name)
-    if attach:
-        _refuse_while_drawing(world, name)
-        if len(worlds.references_of(asset)["references"]) >= MAX_UPLOADS:
-            raise ValueError(f"An asset takes at most {MAX_UPLOADS} references.")
+    chosen = worlds.find_variation(asset, variation or asset["preferred"])
+    limit = MAX_UPLOADS - bool(chosen["based_on"])  # the image it is drawn from is sent too
+    if len(chosen["references"]) >= limit:
+        raise ValueError(f"{asset['name']} ({chosen['name']}) takes at most {limit} references.")
     try:
         with Image.open(BytesIO(base64.b64decode(image, validate=True))) as opened:
             data = jpeg(opened, 2048, 2_000_000)
     except (OSError, ValueError, Image.DecompressionBombError) as error:
         raise ValueError("That file is not an image that can be read.") from error
     file = worlds.save_reference(world, name, data).name
-    if attach:
-        worlds.edit_references(world, kind, name, add=file)
+    worlds.edit_references(world, kind, name, chosen["name"], add=file)
     return file
 
 
-def remove_reference(world: str, kind: Kind, name: str, reference: str) -> None:
-    _refuse_while_drawing(world, name)
-    worlds.edit_references(world, kind, name, remove=reference)
-
-
-def _refuse_while_drawing(world: str, name: str) -> None:
-    """A render that ends saves the references it started with, over any change made meanwhile."""
-    if any(job["kind"] == "asset" and job["unit"] == name for job in renders.rendering(world)):
-        raise ValueError(f"{name!r} is rendering. Change its references when that is done.")
+def remove_reference(world: str, kind: Kind, name: str, reference: str, variation: str | None = None) -> None:
+    asset = worlds.find_asset(worlds.read_world(world), kind, name)
+    worlds.edit_references(world, kind, name, variation or asset["preferred"], remove=reference)
 
 
 # --- pieces -----------------------------------------------------------------------------------------
@@ -197,8 +188,8 @@ def generate(world: str, targets: list[Target], piece: str | None = None, image_
 
 def remove(world: str, piece: str | None = None, kind: Kind | None = None, name: str | None = None,
            variation: str | None = None) -> None:
-    """Remove a piece, an asset (``kind`` and ``name``) or one ``variation`` of it; with only ``world``, the world.
-    The tags of an asset leave every script. The files stay on disk."""
+    """Remove a piece, an asset (``kind`` and ``name``) or one ``variation`` of it; with only ``world``, the world. An
+    asset goes with its last variation. The tags of an asset leave every script. The files stay on disk."""
     if not (kind and name) and (kind or name or variation):
         raise ValueError("An asset needs its kind and its name.")
     _refuse_while_rendering(world)
@@ -206,6 +197,8 @@ def remove(world: str, piece: str | None = None, kind: Kind | None = None, name:
         with LOCK:
             before, asset = pieces.views(world), worlds.find_asset(worlds.read_world(world), kind, name)
             variation = variation and worlds.find_variation(asset, variation)["name"]
+            if len(asset["variations"]) == 1:
+                variation = None
             worlds.delete_asset(world, kind, asset["name"], variation)
             pieces.forget_asset(world, kind, asset["name"], variation, before)
     elif piece:

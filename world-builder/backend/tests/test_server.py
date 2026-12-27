@@ -4,7 +4,7 @@ import base64
 import json
 
 import pytest
-from conftest import SCRIPT, jpeg, render, shots
+from conftest import SCRIPT, jpeg, render, shots, vary
 from fastapi.testclient import TestClient
 from mcp.server.mcpserver.exceptions import ToolError
 
@@ -96,21 +96,33 @@ def test_the_app_and_the_cards_are_one_page_that_loads_nothing(page):
 
 def test_the_asset_card_shows_one_image_and_only_names_the_rest(world, use):
     empty = use("show_asset", world=world, name="mara")["structuredContent"]
-    assert empty["asset"]["media"] is None and empty["asset"]["variation"] is None
+    assert empty["asset"]["media"] is None and empty["asset"]["variation"] == "original"
     assert [asset["name"] for asset in empty["assets"]] == ["mara", "kitchen", "lantern"]
     mara = {"kind": "asset", "id": "mara", "asset_type": "character"}
     render(world, mara, image_model="flux-3")
-    render(world, mara | {"variation": "older", "change": "Grey hair."})
+    render(world, vary(world))
     card = use("show_asset", world=world, name="Mara")["structuredContent"]
     assert (card["asset"]["variation"], card["asset"]["variations"]) == ("original", ["original", "older"])
     assert card["image_model"] == "flux-3" and card["rendering"] is card["error"] is None  # redrawn by the same model
     assert json.dumps(card).count('"path"') == 1
     older = use("show_asset", world=world, name="mara", variation="older")["structuredContent"]
-    assert older["asset"]["change"] == "Grey hair." and older["asset"]["media"] != card["asset"]["media"]
+    assert older["asset"]["description"] == "A woman, grey hair." and older["asset"]["media"] != card["asset"]["media"]
     for wrong, words in (({"name": "nobody"}, "called"), ({"name": "mara", "asset_type": "object"}, "called"),
                          ({"name": "mara", "variation": "x"}, "no variation")):
         with pytest.raises(ToolError, match=words):
             use("show_asset", world=world, **wrong)
+
+
+def test_the_assistant_saves_a_variation_like_an_asset(world, use):
+    older = {"type": "character", "name": "Mara", "variation": "Older"}
+    assert "description" in said(use("save_assets", world=world, assets=[older]))["failed"][0]
+    saved = said(use("save_assets", world=world, assets=[older | {"description": "A woman."}]))
+    assert not saved["failed"] and "mara (older)" in " ".join(saved["next_steps"])
+    use("save_assets", world=world, assets=[older | {"description": "An old woman."}])
+    variations = use("view_world", world=world)["structuredContent"]["assets"][0]["variations"]
+    assert [(item["name"], item["based_on"], item["description"]) for item in variations] == [
+        ("original", None, "A girl."), ("older", "original", "An old woman.")]
+    assert said(use("check_character", world=world, name="mara", variation="older"))["text_leaves_out"] == []
 
 
 def test_the_asset_card_says_why_a_render_failed(world, use, monkeypatch):
@@ -125,10 +137,10 @@ def test_the_asset_card_says_why_a_render_failed(world, use, monkeypatch):
 def test_the_app_adds_references_and_loads_files(world, use):
     view = use("edit_references", world=world, asset_type="character", name="mara",
                add=base64.b64encode(jpeg()).decode())["structuredContent"]
-    reference = view["assets"][0]["references"][0]
+    reference = view["assets"][0]["variations"][0]["references"][0]
     assert use("get_media", path=reference["media"]["path"])["structuredContent"]["next"] is None
     view = use("edit_references", world=world, asset_type="character", name="mara", remove=reference["name"])
-    assert view["structuredContent"]["assets"][0]["references"] == []
+    assert view["structuredContent"]["assets"][0]["variations"][0]["references"] == []
     with pytest.raises(ToolError, match="no image or video"):
         use("get_media", path=f"assets/{world}/world.json")
 

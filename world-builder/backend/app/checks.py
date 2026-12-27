@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 from app.fountain import old_slug, slug
-from app.worlds import KINDS
+from app.worlds import KINDS, preferred
 
 #: Pinned: a new model can move where "yes" starts.
 JEV_MODEL = os.environ.get("JEV_MODEL", "jev-1.14.0")
@@ -33,21 +33,15 @@ FRAME_CHECKS = {
     "Who or what is seen": "Does the text say who or what is seen?",
     "Emotion": "Does the text say how the characters feel, or what their faces or bodies express?",
 }
-_HEIGHT = "Does the text give the character's height as a measurement (for example 140 cm or 1.4 m)?"
 #: Asked of a character's description: what its sheet needs to be told.
 CHARACTER_CHECKS = {
-    "Height": _HEIGHT,
+    "Height": "Does the text give the character's height as a measurement (for example 140 cm or 1.4 m)?",
     "Age and kind": "Does the text say what the character is (for example a girl, a robot, a fox) and roughly how old?",
     "Build": "Does the text describe the character's build or body proportions (for example slim, stocky, long legs)?",
     "Face": "Does the text describe the character's face (for example its eyes, nose, skin or markings)?",
     "Hair or fur": "Does the text describe the character's hair or fur, or say that it has none?",
     "Clothing": "Does the text say what the character wears, or that it wears nothing?",
     "Colours": "Does the text name the colours of the character's main parts or clothes?",
-}
-#: Asked of what a variation changes.
-VARIATION_CHECKS = {
-    "What changes": "Does the text name something visible that is different, such as clothes, hair, age or an injury?",
-    "New height": _HEIGHT,
 }
 #: What can be built outside, as the pages name it.
 BUILD_ELSEWHERE = {"voice_over": "Voice-over", "on_screen_text": "On-screen text", "motion_graphics": "Motion graphics",
@@ -83,7 +77,7 @@ def ask_jev(state: dict, questions: dict) -> dict:
 
 
 def _about(asset: dict) -> str:
-    return asset["description"].strip()[:300]
+    return preferred(asset)["description"].strip()[:300]
 
 
 def _find_location(world: dict, scene: dict) -> list[str]:
@@ -129,15 +123,9 @@ def _left_out(text: str, checks: dict) -> list[str]:
     return [what for what in checks if answers[what] < YES]
 
 
-def character_left_out(description: str, change: str) -> list[str]:
-    """What a character's description leaves out and, for a new variation, what its ``change`` does."""
-    left_out = _left_out(description, CHARACTER_CHECKS)
-    if change.strip():
-        resized = "Does the text change the character's age, size or species?"
-        missing = _left_out(change, VARIATION_CHECKS | {"resized": resized})
-        left_out += [what for what in missing if what in VARIATION_CHECKS
-                     and not (what == "New height" and "resized" in missing)]  # same size, same height
-    return left_out
+def character_left_out(description: str) -> list[str]:
+    """What a character's description leaves out."""
+    return _left_out(description, CHARACTER_CHECKS)
 
 
 def tag_and_question(world: dict, scenes: list[dict], text: str | None) -> dict:
@@ -191,7 +179,7 @@ _ANSWER = {
 
 def ask_gemini(world: dict, text: str, target: str) -> dict:
     """``missing_assets`` and ``build_elsewhere`` for a clip (``target`` "video") or a scene ("image")."""
-    known = "\n".join(f"- {asset['name']} ({kind}): {' '.join(asset['description'].split())[:200]}"
+    known = "\n".join(f"- {asset['name']} ({kind}): {' '.join(preferred(asset)['description'].split())[:200]}"
                       for kind, list_ in KINDS.items() for asset in world[list_])
     answer = _ask("Gemini", "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
         "model": GEMINI_MODEL,

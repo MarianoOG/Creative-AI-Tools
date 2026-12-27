@@ -40,10 +40,10 @@ text is in IBM Plex Sans where it is installed, else in the AI app's own font.
 | Screen | What you can do in it |
 | --- | --- |
 | Worlds | Open a world |
-| World | See its style, next steps, spending, pieces and assets. Generate or regenerate an asset's image, with its price on the button. Add up to four reference images to an asset, or remove one |
+| World | See its style, next steps, spending, pieces and its characters, locations or objects. Every variation of an asset has its own card: generate or regenerate its image, with its price on the button, and add up to four reference images (three if it is drawn from another variation), or remove one |
 | Piece | Read the script, check each clip, generate key frames and clips, play a clip, and ask for a review of it in the chat |
 
-References are inspiration for the asset's main image: its next render uses them, and the assistant can look at them. They go in
+References are inspiration for one variation: its next render uses them, and the assistant can look at them. They go in
 with the button because an image attached to the chat cannot reach a tool.
 
 ## When a render fails

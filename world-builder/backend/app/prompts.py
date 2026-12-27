@@ -151,13 +151,13 @@ _REFERENCES = {
     "variation": (
         "The first reference image is the established design of this subject, and it is fact, not inspiration: keep "
         "its identity, face, proportions, silhouette, materials and colour palette exactly, and change only what the "
-        "variation above describes. A viewer must recognise it as the same subject. Any further reference images are "
+        "description above says is different. A viewer must recognise it as the same subject. Any further reference images are "
         "inspiration for that change only; do not adopt their art style. The style is defined by the style "
         "description above."),
     "location_variation": (
         "The first reference image is the established design of this exact location, and it is fact, not "
         "inspiration: keep its layout, architecture, materials and colour palette, and change only what the "
-        "variation above describes (a time of day, weather or state of the place). Do not invent a different or "
+        "description above says is different (a time of day, weather or state of the place). Do not invent a different or "
         "neighbouring place, and keep it empty of figures. Any further reference images are inspiration for that "
         "change only; do not adopt their art style. The style is defined by the style description above."),
     "frame": (
@@ -203,16 +203,13 @@ def _light(style: str, light: str) -> str:
     return _LINES_ONLY if style.strip() == STYLES["ligne_claire_lineart"] else light
 
 
-def asset_prompt(kind: str, asset: dict, variation: str, change: str, style: str, *, anchored: bool,
-                 references: bool) -> str:
-    """One variation of an asset. ``anchored``: its first reference is the asset's preferred image, the design to keep;
-    otherwise it is drawn from the description, and references only inspire it."""
-    subject = asset["description"].strip() or asset["name"].replace("_", " ")
+def asset_prompt(kind: str, description: str, style: str, *, anchored: bool, references: bool) -> str:
+    """One variation of an asset. ``anchored``: its first reference image is the variation it is based on, the design to
+    keep; otherwise it is drawn from the description, and ``references`` only inspire it."""
     if anchored:
-        description = f'{subject}\n\nVariation "{variation}": {change.strip() or variation.replace("_", " ")}'
         clause = "location_variation" if kind == "location" else "variation"
     else:
-        description, clause = f"{subject}\n\n{change}", kind if references else None
+        clause = kind if references else None
     layout = {"character": [_CHARACTER], "object": [_OBJECT], "location": [
         _LOCATION, _SAME_PANORAMA if anchored else _PANORAMA, _light(style, _LOCATION_LIGHT), _LOCATION_END]}[kind]
     return _image(description, style, layout, clause)
