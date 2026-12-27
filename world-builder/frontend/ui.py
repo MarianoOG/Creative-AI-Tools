@@ -116,7 +116,9 @@ def delete_variation(world: str, asset: dict, variation: dict) -> None:
         warning = f"Removes **{name}** from the world. {used(asset, unit, 'the tags are removed too')}"
     else:
         warning = (f"Removes **{name} · {label}**. {used(variation, unit, 'they use the preferred image instead')}"
-                   + "Another variation becomes the preferred one. " * (label == asset["preferred"]))
+                   + "Another variation becomes the preferred one. " * (label == asset["preferred"])
+                   + "What was drawn from it keeps its image as the design. " * any(
+                       item["based_on"] == label for item in asset["variations"]))
     delete_button(f"{warning}The image file stays in the data folder.", "Delete", f"{kind}_{name}_{label}",
                   lambda: act(f"Deleted **{name} · {label}**.", "remove", world=world, kind=kind, name=name,
                               variation=label))

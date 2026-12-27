@@ -27,7 +27,7 @@ def _sizes(landscape: tuple, square: tuple, panorama: tuple) -> dict:
     return {"landscape": landscape, "square": square, "portrait": landscape[::-1], "panorama": panorama}
 
 
-#: The GPT models and Klein take any size; the others only these, and call 21:9 their widest.
+#: The GPT model takes any size; the others only these, and call 21:9 their widest.
 _FREE_SIZES = {"2K": _sizes((2048, 1152), (2048, 2048), (3072, 1024)),
                "1K": _sizes((1360, 768), (1024, 1024), (1776, 592))}
 _GPT_SETTINGS = {"2K": {"quality": "high"}, "1K": {"quality": "medium"}}
@@ -38,16 +38,6 @@ MODELS = {
         "air": "openai:gpt-image@2.6-sunburst", "max_references": 16, "price": {"2K": 0.19, "1K": 0.07},
         "label": "GPT-Image-2.6 Sunburst (detailed, precise; ~$0.04-0.19/image)",
         "sizes": _FREE_SIZES, "settings": _GPT_SETTINGS},
-    "gpt-image-flare": {
-        "air": "openai:gpt-image@2.6-flare", "max_references": 16, "price": {"2K": 0.19, "1K": 0.17},
-        "label": "GPT-Image-2.6 Flare (fast iteration; ~$0.06-0.19/image)",
-        "sizes": _FREE_SIZES, "settings": _GPT_SETTINGS},
-    "nano-banana": {
-        "air": "google:nano-banana@2.1", "max_references": 14, "price": {"2K": 0.05, "1K": 0.034},
-        "label": "Nano Banana 2.1 (~$0.03-0.05/image)",
-        "sizes": {"2K": _sizes((2752, 1536), (2048, 2048), (3168, 1344)),
-                  "1K": _sizes((1376, 768), (1024, 1024), (1584, 672))},
-        "settings": {"2K": {"thinkingLevel": "high"}, "1K": {"thinkingLevel": "high"}}},
     "nano-banana-3": {
         "air": "google:gemini-nano-banana@3", "max_references": 14, "price": {"2K": 0.08, "1K": 0.07},
         "label": "Nano Banana 3 (~$0.07-0.08/image)",
@@ -59,11 +49,8 @@ MODELS = {
         "label": "FLUX 3 Image (~$0.05-0.10/image)",
         "sizes": {"2K": _sizes((2736, 1536), (2048, 2048), (3136, 1344)),
                   "1K": _sizes((1360, 768), (1024, 1024), (1568, 672))}},
-    "flux-3-klein": {
-        "air": "bfl:flux@3-image-klein", "max_references": 4, "price": {"2K": 0.02, "1K": 0.004},
-        "label": "FLUX 3 Image Klein (cheapest and fast, ~$0.003-0.02/image)", "sizes": _FREE_SIZES},
 }
-DEFAULT_MODEL = "nano-banana"
+DEFAULT_MODEL = "nano-banana-3"
 #: Uploaded references per asset: what every model takes.
 MAX_UPLOADS = min(model["max_references"] for model in MODELS.values())
 

@@ -25,19 +25,21 @@ def picture() -> None:
 
 
 def references() -> list:
-    """The images it is drawn from: the variation it starts from, then uploads. Returns the uploads not saved yet."""
+    """The images it is drawn from: the design to keep, then uploads. Returns the uploads not saved yet."""
     st.markdown("**Reference images**")
     kept = [] if new else saved["references"]
-    for item in ui.grid(([base] if base else []) + kept, columns=5):
+    for item in ui.grid([item for item in (base, design) if item] + kept, columns=5):
         if item["media"]:
             st.image(api.file(item["media"]), width="stretch")
         if item is base:
             st.caption(f"{name} · {base['name']}: the design to keep")
-        else:
-            st.button("Remove", icon=":material/close:", key=f"unreference_{key}_{item['name']}", on_click=ui.act,
-                      args=("Removed the reference.", "remove_reference"),
-                      kwargs={**target, "variation": label, "reference": item["name"]})
-    limit = options["max_uploads"] - bool(base) - len(kept)
+            continue
+        if item is design:
+            st.caption("From a deleted variation: the design to keep")
+        st.button("Remove", icon=":material/close:", key=f"unreference_{key}_{item['name']}", on_click=ui.act,
+                  args=("Removed the reference.", "remove_reference"),
+                  kwargs={**target, "variation": label, "reference": item["name"]})
+    limit = options["max_uploads"] - bool(base or design) - len(kept)
     # The saved ones are in the key, so the box is empty again once its files are saved.
     uploads = st.file_uploader(
         "Add reference images (optional)", ["png", "jpg", "jpeg", "webp"], accept_multiple_files=True,
@@ -98,7 +100,7 @@ def variations() -> None:
         else:
             st.info("No image yet.")
         st.markdown(f"**{item['name']}**" + " :material/star:" * (item["name"] == asset["preferred"]))
-        st.caption(f"Drawn from {item['based_on'] or 'its description'}")
+        st.caption(f"Drawn from {item['based_on'] or ('a deleted variation' if item['design'] else 'its description')}")
         st.button("Open", key=f"open_{key}_{item['name']}", width="stretch", disabled=item is saved,
                   on_click=open_asset, args=(kind, name, item["name"], False))
 
@@ -148,6 +150,7 @@ asset = assets.get((kind, name))
 saved = next((item for item in asset["variations"] if item["name"] == label), None) if asset else None
 based_on = label if new else saved["based_on"]
 base = next((item for item in asset["variations"] if item["name"] == based_on), None) if asset else None
+design = None if new else saved["design"]  # the image of the one it was drawn from, which was deleted
 key, target = f"{world}_{kind}_{name}_{label}_{new}", {"world": world, "kind": kind, "name": name}
 options = api.options()
 
@@ -181,7 +184,7 @@ st.session_state.setdefault("asset_model", options["default_model"])
 model = st.session_state.asset_model = st.selectbox(
     "Model", list(models), index=list(models).index(st.session_state.asset_model), format_func=models.get)
 ready = new_name.strip() and new_label.strip() and description.strip() and len(uploads) <= max(
-    0, options["max_uploads"] - bool(base) - (0 if new else len(saved["references"])))
+    0, options["max_uploads"] - bool(base or design) - (0 if new else len(saved["references"])))
 changed = new or uploads or (new_name.strip(), description.strip()) != (name, written)
 generate, only_save, prefer, delete = st.columns([3, 2, 2, 1])
 verb = "Regenerate" if not new and saved["media"] else "Generate"

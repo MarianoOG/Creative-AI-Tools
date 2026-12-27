@@ -22,12 +22,11 @@ def references(task: dict) -> list:
 
 def test_every_model_is_sent_its_sizes_and_settings(world, sent):
     expected = {
-        "nano-banana": ("google:nano-banana@2.1", (3168, 1344), {"thinkingLevel": "high"}),
-        "nano-banana-3": ("google:gemini-nano-banana@3", (3061, 1312), {"thinkingLevel": "high"}),
         "gpt-image-sunburst": ("openai:gpt-image@2.6-sunburst", (3072, 1024), {"quality": "high"}),
-        "gpt-image-flare": ("openai:gpt-image@2.6-flare", (3072, 1024), {"quality": "high"}),
-        "flux-3-klein": ("bfl:flux@3-image-klein", (3072, 1024), None),
+        "flux-3": ("bfl:flux@3-image", (3136, 1344), None),
+        "nano-banana-3": ("google:gemini-nano-banana@3", (3061, 1312), {"thinkingLevel": "high"}),
     }
+    assert set(expected) == set(runware.MODELS)
     for model, (air, size, settings) in expected.items():
         render(world, MARA, image_model=model)
         task = sent[-1]
@@ -51,7 +50,7 @@ def test_a_check_that_cannot_be_reached_says_so(monkeypatch):
         actions.check_character("A girl.")
 
 
-def test_a_frame_is_refused_when_its_model_cannot_take_every_design(world, sent):
+def test_a_frame_is_refused_when_its_model_cannot_take_every_design(world, sent, monkeypatch):
     """The images over the limit were left out, and the prompt still named them."""
     names = [f"extra_{number}" for number in range(5)]
     for name in names:
@@ -59,12 +58,14 @@ def test_a_frame_is_refused_when_its_model_cannot_take_every_design(world, sent)
     render(world, *({"kind": "asset", "asset_type": "character", "id": name} for name in names))
     piece = actions.create_piece(world, "Crowd", text=SCRIPT)
     shot = shots(world, piece)[0]["id"]
-    actions.edit_piece(world, piece, shots=[{"id": shot, "characters": names}], image_model="flux-3-klein")
+    actions.edit_piece(world, piece, shots=[{"id": shot, "characters": names}])
+    most = runware.MODELS[runware.DEFAULT_MODEL]["max_references"]
+    monkeypatch.setitem(runware.MODELS[runware.DEFAULT_MODEL], "max_references", 4)
     before = len(sent)
     with pytest.raises(ValueError, match="at most 4 reference images; shot 1.1 has 5"):
         render(world, {"kind": "frame", "id": shot}, piece=piece)
     assert len(sent) == before
-    actions.edit_piece(world, piece, image_model="nano-banana")
+    monkeypatch.setitem(runware.MODELS[runware.DEFAULT_MODEL], "max_references", most)
     assert render(world, {"kind": "frame", "id": shot}, piece=piece)[0]["error"] is None
 
 
@@ -88,6 +89,33 @@ def test_a_variation_is_drawn_after_the_one_it_is_based_on(world, sent):
     assert ["A girl." in prompt for prompt in prompts] == [True, False, False]  # each has its whole description
     assert "A woman, grey hair." in prompts[1] and "A woman in a coat." in prompts[2]
     assert "established design" in prompts[1] and "established design" not in prompts[0]
+
+
+def test_a_variation_keeps_its_design_when_the_one_it_is_drawn_from_is_deleted(world, sent):
+    older = vary(world)
+    render(world, MARA, older)
+    actions.remove(world, kind="character", name="mara", variation="original")
+    kept = actions.view_world(world)["assets"][0]["variations"][0]
+    assert kept["based_on"] is None and kept["design"]["media"] and kept["references"] == []
+    render(world, older)
+    assert references(sent[2]) == references(sent[1]) != []
+    assert "established design" in sent[2]["positivePrompt"]
+    image = base64.b64encode(jpeg()).decode()
+    for _ in range(runware.MAX_UPLOADS - 1):
+        actions.add_reference(world, "character", "mara", image)
+    with pytest.raises(ValueError, match="at most 9"):
+        actions.add_reference(world, "character", "mara", image)
+    actions.remove_reference(world, "character", "mara", kept["design"]["name"])
+    now = actions.view_world(world)["assets"][0]["variations"][0]
+    assert now["design"] is None and len(now["references"]) == 9
+
+
+def test_deleting_a_variation_without_an_image_passes_on_what_it_was_drawn_from(world, sent):
+    vary(world)
+    actions.create_asset(world, "character", "mara", "A woman in a coat.", "coat", based_on="older")
+    actions.remove(world, kind="character", name="mara", variation="older")
+    coat = worlds.find_variation(worlds.find_asset(worlds.read_world(world), "character", "mara"), "coat")
+    assert (coat["based_on"], coat["design"]) == ("original", None)
 
 
 def test_an_edit_made_while_an_image_renders_is_kept(world, monkeypatch):
@@ -131,7 +159,7 @@ def test_references_reach_the_render_and_stay_with_the_image(world, sent):
         actions.add_reference(world, "character", "mara", image)
     for _ in range(runware.MAX_UPLOADS - 2):
         actions.add_reference(world, "character", "mara", image, "older")
-    for variation, limit in (("original", 4), ("older", 3)):
+    for variation, limit in (("original", 10), ("older", 9)):
         with pytest.raises(ValueError, match=f"at most {limit}"):
             actions.add_reference(world, "character", "mara", image, variation)
 
@@ -198,7 +226,7 @@ def test_the_same_thing_never_renders_twice_at_once(world, monkeypatch):
 
 
 def test_nothing_starts_over_the_budget_or_without_a_style(world, sent):
-    price = actions.view_world(world)["image_prices"]["nano-banana"]
+    price = actions.view_world(world)["image_prices"][runware.DEFAULT_MODEL]
     with pytest.raises(ValueError, match="over the budget"):
         render(world, MARA, KITCHEN, budget_usd=price)
     worlds.edit_world(world, style="")
@@ -210,7 +238,7 @@ def test_nothing_starts_over_the_budget_or_without_a_style(world, sent):
 def test_prices_become_the_average_of_what_was_paid(world):
     render(world, MARA)
     view = actions.view_world(world)
-    assert view["image_prices"]["nano-banana"] == view["spent_usd"] == 0.05
+    assert view["image_prices"][runware.DEFAULT_MODEL] == view["spent_usd"] == 0.05
 
 
 def test_a_provider_s_refusal_names_the_key(monkeypatch):

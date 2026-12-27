@@ -150,15 +150,15 @@ def _asset_job(world: str, target: Target, model: str, style: str) -> Job:
         raise ValueError(f"Give the asset_type of {target.id!r}.")
     kind, asset = target.asset_type, worlds.find_asset(worlds.read_world(world), target.asset_type, target.id)
     chosen = worlds.find_variation(asset, target.variation or asset["preferred"])
-    name, variation, based_on = asset["name"], chosen["name"], chosen["based_on"]
+    name, variation, anchored = asset["name"], chosen["name"], bool(chosen["based_on"] or chosen["design"])
     uploads = worlds.reference_files(world, chosen)
-    prompt = prompts.asset_prompt(kind, chosen["description"], style, anchored=bool(based_on), references=bool(uploads))
+    prompt = prompts.asset_prompt(kind, chosen["description"], style, anchored=anchored, references=bool(uploads))
 
     def run() -> None:
         now = worlds.find_asset(worlds.read_world(world), kind, name)  # its base may have been drawn just before
-        design = worlds.image_file(world, kind, worlds.find_variation(now, based_on)) if based_on else None
-        if based_on and not design:
-            raise RuntimeError(f"the image it is drawn from, {name} ({based_on}), is gone")
+        design = worlds.design_file(world, kind, now, chosen)
+        if anchored and not design:
+            raise RuntimeError(f"the image {name} ({variation}) is drawn from is gone")
         file = runware.draw(world, kind, f"{name}-{variation}", prompt, worlds.world_folder(world) / KINDS[kind], model,
                             [design, *uploads] if design else uploads, "landscape" if kind == "object" else "panorama",
                             "2K")

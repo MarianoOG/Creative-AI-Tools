@@ -7,7 +7,7 @@ Build **worlds** with one visual style (characters, locations, objects), then wr
   made from the images of what is tagged in it and optional key frames.
 - A **still** piece (an illustrated book, slides) is one picture per shot.
 
-Images come from GPT-Image-2.6, Nano Banana 2.1 or 3, or FLUX 3, and clips from MAGI-2, all through Runware. Before a render, a
+Images come from Nano Banana 3, GPT-Image-2.6 or FLUX 3, and clips from MAGI-2, all through Runware. Before a render, a
 **Check** tags the shots, says what the text leaves out (TypeSafe's Jev), and lists missing assets and what to make
 elsewhere, such as music or on-screen text (Gemini).
 

@@ -8,7 +8,8 @@
 
 An asset is a name and its variations, at least one, one of them ``preferred``. Every variation is made the same way,
 the first one too: a whole description, uploaded references, and an image. ``based_on`` names the variation whose image
-it is drawn from, if any. Scripts name an asset (``mara``, its preferred image) or a variation (``mara:older``).
+it is drawn from, if any; when that one is deleted, ``design`` keeps the file of its image. Scripts name an asset
+(``mara``, its preferred image) or a variation (``mara:older``).
 """
 
 import json
@@ -48,7 +49,8 @@ def read_world(world: str) -> dict:
         if "description" in asset:
             _convert(asset)
         for variation in asset["variations"]:
-            variation |= {"provider": "", "image": None, "based_on": None, "references": []} | variation
+            variation |= {"provider": "", "image": None, "based_on": None, "design": None,
+                          "references": []} | variation
         if not named(asset["variations"], asset.get("preferred")):
             asset["preferred"] = asset["variations"][0]["name"]
     return data
@@ -155,6 +157,13 @@ def image_file(world: str, kind: str, variation: dict) -> Path | None:
     return file if file and file.is_file() else None
 
 
+def design_file(world: str, kind: str, asset: dict, variation: dict) -> Path | None:
+    """The image a variation is drawn from: of the one it is based on, or kept from one that was deleted."""
+    if variation["based_on"]:
+        return image_file(world, kind, find_variation(asset, variation["based_on"]))
+    return image_file(world, kind, {"image": variation["design"]})
+
+
 def images(world: str) -> dict[str, dict[str, Path]]:
     """Kind -> what a script calls each image (``mara`` for the preferred one, ``mara:older``) -> its file."""
     found = {kind: {} for kind in KINDS}
@@ -212,7 +221,8 @@ def edit_asset(world: str, kind: Kind, name: str, variation: str | None = None, 
 
 
 def delete_asset(world: str, kind: Kind, name: str, variation: str | None = None) -> None:
-    """Take an asset, or one of its variations, out of ``world.json``. Its images stay on disk."""
+    """Take an asset, or one of its variations, out of ``world.json``. Its images stay on disk, and what was
+    drawn from a deleted variation is still drawn from its image."""
     with changing(world) as data:
         asset = find_asset(data, kind, name)
         if not variation:
@@ -222,7 +232,8 @@ def delete_asset(world: str, kind: Kind, name: str, variation: str | None = None
         asset["variations"].remove(gone)
         for other in asset["variations"]:
             if other["based_on"] == gone["name"]:
-                other["based_on"] = None
+                kept = {"based_on": None, "design": gone["image"]} if image_file(world, kind, gone) else gone
+                other |= {key: kept[key] for key in ("based_on", "design")}
 
 
 def save_image(world: str, kind: str, name: str, variation: str, provider: str, image: str) -> None:
@@ -244,9 +255,11 @@ def save_reference(world: str, name: str, data: bytes, suffix: str = ".jpg") -> 
 
 def edit_references(world: str, kind: Kind, name: str, variation: str, add: str | None = None,
                     remove: str | None = None) -> None:
-    """Add a file of ``references/`` to a variation, or take one off it."""
+    """Add a file of ``references/`` to a variation, or take one off it: also the ``design`` it kept."""
     with changing(world) as data:
         holder = find_variation(find_asset(data, kind, name), variation)
-        if remove and remove not in holder["references"]:
+        if remove and remove == holder["design"]:
+            holder["design"] = None
+        elif remove and remove not in holder["references"]:
             raise ValueError(f"{name!r} has no reference called {remove!r}")
         holder["references"] = [ref for ref in holder["references"] if ref != remove] + ([add] if add else [])

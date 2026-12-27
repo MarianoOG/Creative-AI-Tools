@@ -54,6 +54,8 @@ def view_world(world: str) -> dict:
             for variation in asset["variations"]:
                 variation["media"] = shown(worlds.image_file(world, kind, variation))
                 variation["used_in"] = used[list_].get(f"{asset['name']}:{variation['name']}", nowhere)
+                design = worlds.image_file(world, kind, {"image": variation["design"]})
+                variation["design"] = design and {"name": design.name, "media": shown(design)}
                 variation["references"] = [{"name": file.name, "media": shown(file)}
                                            for file in worlds.reference_files(world, variation)]
             assets.append({
@@ -119,7 +121,7 @@ def add_reference(world: str, kind: Kind, name: str, image: str, variation: str 
     """Add an uploaded image (base64) to a variation of an asset, or to its preferred one. Returns its file name."""
     asset = worlds.find_asset(worlds.read_world(world), kind, name)
     chosen = worlds.find_variation(asset, variation or asset["preferred"])
-    limit = MAX_UPLOADS - bool(chosen["based_on"])  # the image it is drawn from is sent too
+    limit = MAX_UPLOADS - bool(chosen["based_on"] or chosen["design"])  # the image it is drawn from is sent too
     if len(chosen["references"]) >= limit:
         raise ValueError(f"{asset['name']} ({chosen['name']}) takes at most {limit} references.")
     try:
